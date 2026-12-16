@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.runtime/
+.venv/
+.env
+.env.*
+*.sqlite*
+*.db
+*.xlsm
+*.xlsx
+node_modules/
+.wrangler/
+.openai/
+dist/
+.DS_Store
+qna-token

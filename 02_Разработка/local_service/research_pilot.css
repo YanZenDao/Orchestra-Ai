@@ -1,0 +1,68 @@
+.research-shell { display: grid; gap: 16px; max-width: 1250px; margin-inline: auto; }
+/* In the local exercise, these controls would leave the workflow or open connections. */
+#import, #cloud-root, .pa46-original { display: none; }
+.research-shell [hidden] { display: none; }
+.research-shell .page-head { margin: 0; }
+.research-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; color: var(--muted); font-size: .82rem; }
+.research-crumbs a, .research-crumbs [aria-current] { overflow-wrap: anywhere; }
+.research-crumbs a { display: inline-flex; min-height: 32px; align-items: center; }
+.research-crumbs [aria-current] { color: var(--ink); font-weight: 700; }
+.research-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); align-items: start; gap: 16px; }
+.research-panel { min-width: 0; }
+.research-panel .btn, .research-head .btn { min-height: 44px; align-items: center; white-space: normal; }
+.research-panel > h2 { margin: 0 0 10px; }
+.research-panel h3 { margin: 16px 0 5px; }
+.research-panel h4 { margin: 0; }
+.research-panel p { margin: 4px 0 9px; overflow-wrap: anywhere; }
+.research-note, .research-facts dt { color: var(--muted); font-size: .84rem; }
+.research-context, .research-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.research-context { margin-block: 12px; }
+.research-context span { background: var(--bg); border: 1px solid var(--line); padding: 4px 9px; border-radius: 6px; font-size: .83rem; }
+.research-summary .research-task { font-weight: 650; }
+.research-history-row, .research-material-list article { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); gap: 10px; padding-block: 10px; }
+.research-history-row h3, .research-material-list h3 { margin-top: 0; }
+.research-history-row > div { min-width: 0; overflow-wrap: anywhere; }
+.research-history-row a.btn { flex-shrink: 0; }
+.research-facts { margin: 0; }
+.research-facts div { padding: 8px 0; }
+.research-facts dd { margin: 2px 0 0; }
+.research-sources summary, .research-answer summary { color: var(--blue); cursor:pointer; padding-block: 8px; }
+.research-table { max-width: 100%; overflow-x: auto; }
+.research-table table { width: 100%; min-width: 310px; border-collapse: collapse; }
+.research-table th, .research-table td { padding: 7px; text-align: right; border-bottom: 1px solid var(--line); }
+.research-table th:first-child { text-align: left; }
+.research-table tbody th { padding-block: 0; }
+.research-table a { min-height: 44px; display: flex; align-items: center; text-align: left; gap: 6px; }
+.research-rank { display: inline-block; flex: 0 0 15px; color: var(--muted); font-size: .8rem; }
+.research-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin: 10px 0; }
+.research-metrics div { min-width: 0; border: 1px solid var(--line); background: var(--bg); padding: 7px 8px; border-radius: 7px; }
+.research-metrics strong, .research-metrics span { display: block; }
+.research-metrics span { font-size: .78rem; color: var(--muted); }
+.research-metrics strong { font-variant-numeric: tabular-nums; }
+.research-status { display: inline-block; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color: var(--ink); font-size: .79rem; }
+.research-answer, .research-branches article, .research-preview { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
+.research-answer h3 { font-size: .94rem; margin-top: 0; }
+.research-answer ul { padding-inline-start: 18px; }
+.research-answer li + li { margin-top: 5px; }
+.research-questions { margin: 8px 0 12px; }
+.research-feedback:empty { display: none; }
+.research-feedback:not(:empty) { color: #9c2020; }
+.research-material { max-width: 780px; }
+.research-return { margin: 0 0 14px; }
+.research-return a { display: inline-block; margin-right: 14px; }
+.research-preview button[aria-pressed=true] { background: var(--tint); border-color: var(--red); }
+.vector-delivery { margin-block: 0 16px; }
+.vector-delivery form { max-width: 44rem; margin-block: 12px; }
+.vector-delivery .btn, .vector-delivery summary { min-height: 44px; }
+.vector-delivery summary { padding-block: 10px; cursor: pointer; }
+.vector-delivery .research-status { display: inline-block; }
+.research-shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+@media (max-width: 860px) {
+  .research-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 475px) {
+  .research-table table { min-width: 265px; }
+  .research-table th, .research-table td { padding-inline: 3px; font-size: .76rem; }
+  .research-metrics div { padding-inline: 5px; }
+  .research-shell { gap: 12px; }
+}

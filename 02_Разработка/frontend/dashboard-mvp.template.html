@@ -1,0 +1,53 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#232323"><title>Оркестр AI — решения в развитие</title><style>__FONTS__
+__STYLE__</style></head><body><a class="skip" href="#main">К содержанию</a><div class="app"><aside class="sidebar" id="sidebar"><a class="brand" href="#overview" aria-label="Оркестр AI · Обзор"><span class="agency-logo" role="img" aria-label="Уралмедиас">__BRAND_LOGO__</span><span class="brand-copy"><strong>Оркестр AI</strong><small>Решения в развитие</small></span></a><div class="project-switch"><label for="project">Проект</label><select id="project"></select></div><nav id="navigation" aria-label="Разделы проекта"></nav><div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Рабочее пространство</span><a id="cloud-root" target="_blank" rel="noopener">Папка проекта ↗</a></div></aside><button id="sidebar-backdrop" class="sidebar-backdrop" aria-label="Закрыть меню" tabindex="-1" hidden></button><div class="workspace"><header class="topbar"><button class="icon-btn mobile-menu" id="mobile-menu" aria-label="Скрыть меню" aria-expanded="true" aria-controls="sidebar">☰</button><div class="breadcrumbs" id="breadcrumbs"></div><form id="global-search" class="global-search" role="search"><label class="sr-only" for="global-q">Поиск по проекту</label><input id="global-q" type="search" placeholder="Поиск по проекту"><button class="icon-btn" aria-label="Найти">⌕</button></form><button class="btn" id="import">Обновить данные</button><a class="btn primary" id="plan-original" target="_blank" rel="noopener">Оригинал плана ↗</a></header><main id="main" tabindex="-1"></main><footer id="snapshot-foot" class="snapshot-foot"></footer></div></div><input type="file" id="import-file" accept=".json,application/json" hidden><div id="toast" class="toast" role="status" hidden></div><dialog id="link-dialog"><form id="link-form"><div class="dialog-head"><h2>Добавить документ</h2><button type="button" class="icon-btn" id="close-dialog" aria-label="Закрыть">×</button></div><p class="muted">Ссылка сохранится в рабочем пространстве этого браузера.</p><label>Название<input name="title" required maxlength="200"></label><label>Категория<select name="category"><option value="quotes">КП</option><option value="estimates">Сметы</option><option value="contracts">Договоры</option><option value="annexes">Приложения</option><option value="acts">Акты</option><option value="invoices">Счета</option></select></label><label>Ссылка на файл<input name="url" type="url" placeholder="https://…" required></label><label>Дата документа<input name="date" type="date"></label><p class="tiny muted">Файл остаётся в исходном хранилище. Добавление ссылки не меняет договоры, финансовые статусы или план.</p><button class="btn primary" type="submit">Сохранить ссылку</button></form></dialog><script type="application/json" id="project-data">__DATA__</script><script>__SCRIPT__</script><!-- project-switch-start -->
+<style>
+.project-context-select .project-jump-mobile { display: none; }
+.project-context-select .project-switch #project { display: none; }
+.project-context-select .project-jump select { width: 100%; }
+@media (max-width: 767px) {
+    .project-context-select .topbar .project-jump-mobile { display: flex; flex: 0 0 auto; align-items: center; }
+}
+@media (min-width: 768px) {
+    .project-context-select .app.is-collapsed .topbar .project-jump-mobile { display: flex; align-items: center; }
+}
+.project-context-select .project-jump-mobile select { min-height: 44px; max-width: 105px; padding: 0 8px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #232323; font: inherit; }
+</style>
+<script>
+(() => {
+    const ports = {'8765':'ГСТ','8793':'Вектор'};
+    if (!Object.hasOwn(ports, location.port) || !['127.0.0.1','localhost'].includes(location.hostname)) return;
+    const projectMenu = document.querySelector('.project-switch');
+    const header = document.querySelector('.topbar');
+    if (!projectMenu || !header) return;
+    function projectSelect(id) {
+        const select = document.createElement('select');
+        select.id = id;
+        select.setAttribute('aria-label','Переключить проект');
+        for (const [port, name] of Object.entries(ports)) {
+            select.add(new Option(name,port,false,location.port===port));
+        }
+        select.addEventListener('change', () => {
+            if (!Object.hasOwn(ports,select.value) || select.value===location.port) return;
+            const target = new URL(location.href);
+            target.port = select.value;
+            target.pathname = '/';
+            target.search = '';
+            target.hash = 'overview';
+            location.assign(target);
+        });
+        return select;
+    }
+    const desktop = document.createElement('div');
+    desktop.className = 'project-jump';
+    desktop.append(projectSelect('project-context'));
+    projectMenu.querySelector('label').htmlFor = 'project-context';
+    projectMenu.append(desktop);
+    const mobile = document.createElement('div');
+    mobile.className = 'project-jump-mobile';
+    mobile.append(projectSelect('project-context-mobile'));
+    header.querySelector('.breadcrumbs').before(mobile);
+    document.body.classList.add('project-context-select');
+})();
+</script>
+<!-- project-switch-end -->
+</body></html>
