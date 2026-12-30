@@ -1,6 +1,6 @@
 """Surgical OOXML edits. Never re-save XLSM with an Office abstraction library."""
 from io import BytesIO
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from copy import deepcopy
 import posixpath
 from lxml import etree as E
@@ -13,6 +13,54 @@ def sheet_paths(parts):
     rel=E.fromstring(parts['xl/_rels/workbook.xml.rels'])
     targets={r.get('Id'):posixpath.normpath(posixpath.join('xl',r.get('Target').lstrip('/'))) if not r.get('Target').startswith('/') else r.get('Target').lstrip('/') for r in rel}
     return {s.get('name'):targets[s.get('{'+R+'}id')] for s in E.fromstring(parts['xl/workbook.xml']).find(tag('sheets'))}
+
+def add_year(raw, year):
+    """Append a blank annual worksheet, preserving all existing worksheet parts."""
+    year=str(year)
+    if not year.isdigit() or len(year)!=4:raise ValueError('Некорректный год плана')
+    with ZipFile(BytesIO(raw)) as z:
+        parts={n:z.read(n) for n in z.namelist()};infos=z.infolist()
+    paths=sheet_paths(parts)
+    if year in paths:return raw
+    previous=max((name for name in paths if name.isdigit()),default=None)
+    if not previous:raise ValueError('Нет годового листа для структуры плана.')
+    template=E.fromstring(parts[paths[previous]])
+    worksheet=E.Element(tag('worksheet'),nsmap={None:S})
+    for name in ('sheetFormatPr','cols'):
+        element=template.find(tag(name))
+        if element is not None:worksheet.append(deepcopy(element))
+    data=E.SubElement(worksheet,tag('sheetData'))
+    for row in template.find(tag('sheetData')):
+        if int(row.get('r'))>2:break
+        header=deepcopy(row)
+        for cell in list(header):
+            if ''.join(c for c in cell.get('r','') if c.isalpha()) not in ('A','B','C','D','E','F'):header.remove(cell)
+            elif cell.find(tag('f')) is not None:raise ValueError('Годовой заголовок содержит формулы.')
+        data.append(header)
+    merges=template.find(tag('mergeCells'))
+    if merges is not None:
+        refs=[m.get('ref') for m in merges if m.get('ref') in ('A1:B1','C1:D1')]
+        if refs:
+            block=E.SubElement(worksheet,tag('mergeCells'),count=str(len(refs)))
+            for ref in refs:E.SubElement(block,tag('mergeCell'),ref=ref)
+    book=E.fromstring(parts['xl/workbook.xml']);sheets=book.find(tag('sheets'))
+    rel_path='xl/_rels/workbook.xml.rels';rels=E.fromstring(parts[rel_path]);rel_ns=E.QName(rels).namespace
+    used={r.get('Id') for r in rels};number=1
+    while 'rId'+str(number) in used:number+=1
+    rel_id='rId'+str(number);number=1
+    while 'xl/worksheets/sheet'+str(number)+'.xml' in parts:number+=1
+    path='xl/worksheets/sheet'+str(number)+'.xml'
+    E.SubElement(rels,'{'+rel_ns+'}Relationship',Id=rel_id,Type=R+'/worksheet',Target=path[3:])
+    E.SubElement(sheets,tag('sheet'),name=year,sheetId=str(max(int(s.get('sheetId')) for s in sheets)+1),attrib={'{'+R+'}id':rel_id})
+    content_path='[Content_Types].xml';content=E.fromstring(parts[content_path]);content_ns=E.QName(content).namespace
+    E.SubElement(content,'{'+content_ns+'}Override',PartName='/'+path,ContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml')
+    for name,element in [('xl/workbook.xml',book),(rel_path,rels),(content_path,content),(path,worksheet)]:
+        parts[name]=E.tostring(element,xml_declaration=True,encoding='UTF-8',standalone=True)
+    out=BytesIO()
+    with ZipFile(out,'w') as z:
+        for info in infos:z.writestr(info,parts[info.filename])
+        info=ZipInfo(path);info.compress_type=ZIP_DEFLATED;z.writestr(info,parts[path])
+    return out.getvalue()
 
 def patch(raw, sheet_name, values, append=False):
     """Only literal text cells; reject formulas, preserve every unrelated ZIP part."""

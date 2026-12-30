@@ -10,11 +10,11 @@ __STYLE__</style></head><body><a class="skip" href="#main">К содержани
 @media (min-width: 768px) {
     .project-context-select .app.is-collapsed .topbar .project-jump-mobile { display: flex; align-items: center; }
 }
-.project-context-select .project-jump-mobile select { min-height: 44px; max-width: 105px; padding: 0 8px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #232323; font: inherit; }
+.project-context-select .project-jump-mobile select { min-height: 44px; max-width: 165px; padding: 0 8px; border: 1px solid #ddd; border-radius: 8px; background: #fff; color: #232323; font: inherit; }
 </style>
 <script>
 (() => {
-    const ports = {'8765':'ГСТ','8793':'Вектор'};
+    const ports = {'8765':'ГСТ · ранняя версия','8793':'ГСТ · Вектор'};
     if (!Object.hasOwn(ports, location.port) || !['127.0.0.1','localhost'].includes(location.hostname)) return;
     const projectMenu = document.querySelector('.project-switch');
     const header = document.querySelector('.topbar');

@@ -25,7 +25,7 @@ KINDS = {
     'task-material': 'Подготовь текстовый материал по мероприятию. Если формат не указан, составь ТЗ с критериями приёмки.',
     'research-decision': 'Предложи одно изменение из выбранного направления. Укажи работу, проверку результата и ограничения.',
     'research-material': 'Разверни выбранный материал по направлению исследования. Соблюдай указанный формат и факты исследования.',
-    'seo-text': 'Подготовь черновик для SEO-страницы. Учти запросы, назначение страницы и метаданные. Если формат не задан, дай Title, Description, H1 и короткий план текста.',
+    'seo-text': 'Подготовь полноценный SEO-текст и ТЗ для посадочной. Укажи назначение страницы, аудиторию и целевой сценарий, запросы на оптимизацию и их роль, Title, Description, H1, структуру H2–H3. Для каждого блока дай заголовок, цель, содержательный готовый текст, рекомендации по размещению и внутренним ссылкам на известные страницы. Отдельно укажи применимую микроразметку на подтверждённых данных, условия публикации и критерии приёмки. Не придумывай характеристики и частотности, используй только факты проекта.',
     'answer': 'Ответь на вопрос менеджера. Используй историю только как контекст, а утверждения подтверждай источниками.',
 }
 
@@ -54,13 +54,13 @@ def token(ws, config):
 
 def nodes(config):
     bases=[config.get('base'),config.get('backup')]
-    return [(role,{'base': base}) for role,base in zip(('primary','backup'),bases)
+    return [(role,{'base':base,'model':config.get('backupModel',config.get('model')) if role=='backup' else config.get('model')}) for role,base in zip(('primary','backup'),bases)
             if isinstance(base,str) and base]
 
 
 def status(ws, config):
     return {'available': bool(token(ws, config)), 'model': config.get('model', ''), 'provider':'Qwen UM',
-            'reserveConfigured': bool(config.get('backup'))}
+            'reserveConfigured': bool(config.get('backup')), 'backupModel':config.get('backupModel',config.get('model',''))}
 
 
 _pool_lock=threading.Lock()
@@ -137,11 +137,11 @@ def diagnostics(ws, config):
     for role,settings in nodes(config):
         label='Основной' if role=='primary' else 'Резервный'
         base=endpoint(settings)
-        item={'label':label,'address':parse.urlsplit(base).netloc}
+        item={'label':label,'address':parse.urlsplit(base).netloc,'model':settings['model']}
         if credential:
             try:
                 payload=node_request(base,credential,'models')
-                expected=config['model']
+                expected=settings['model']
                 item['status']='На связи' if expected in {row.get('id') for row in payload.get('data',[])
                      if isinstance(row,dict)} else 'На сервере нет настроенной модели'
             except (NodeUnavailable,ValueError) as exc:
@@ -155,15 +155,16 @@ def diagnostics(ws, config):
     return {'nodes':out}
 
 
-def complete(ws, config, messages, budget, schema=None):
+def complete(ws, config, messages, budget, schema=None, thinking=None):
     credential=token(ws, config)
     if not credential:
         raise ValueError('Для работы с Qwen UM нужен сервисный ключ в локальной конфигурации «Вектора».')
     options={'model':config['model'],'stream':False,'max_tokens':budget,'messages':messages}
+    if thinking is not None:
+        options['chat_template_kwargs']={'enable_thinking':thinking}
     if schema:
         options['response_format']={'type':'json_schema','json_schema':
                                     {'name':'orchestra_draft','schema':schema,'strict':True}}
-    payload=json.dumps(options,ensure_ascii=False).encode()
     errors=[]
     deadline=time.monotonic()+120
     for role,settings in nodes(config):
@@ -177,6 +178,7 @@ def complete(ws, config, messages, budget, schema=None):
             continue
         try:
             timeout=max(4,min(75,deadline-time.monotonic()))
+            payload=json.dumps({**options,'model':settings['model']},ensure_ascii=False).encode()
             data=node_request(base,credential,'chat/completions',payload,timeout)
             try:
                 message=data['choices'][0]
@@ -215,7 +217,7 @@ def call(ws, config, kind, prompt, context, previous=()):
     schema={'type':'object','additionalProperties':False,'required':['title','body','basis','limits'],
             'properties':{'title':{'type':'string'},'body':{'type':'string'},'basis':basis,
                           'limits':{'type':'array','items':{'type':'string'}}}}
-    output,_,role=complete(ws,config,messages,2600,schema=schema)
+    output,_,role=complete(ws,config,messages,3600,schema=schema,thinking=False)
     output = re.sub(r'^\s*```(?:json)?\s*|\s*```\s*$', '', output.strip(), flags=re.IGNORECASE)
     try:
         result = json.loads(output)
@@ -365,13 +367,41 @@ def sources(kind, item, ws, obj):
             related=[row for row in data['rows'] if row.get('assigned')==url]
             if related:
                 add('Запросы на оптимизацию и аудит',related[:12],4400)
-            for path,h1,title,description,brief in ws.snapshot.get('vectorCatalog',{}).get('seoMap',[]):
-                if path==url:
-                    add('Учебный пример страницы',{'H1':h1,'title':title,'description':description,'brief':brief})
-                    break
+            import workflow
+            import vector_seo_workspace
+            add('Паспорт проекта',workflow.passport(ws)['data'],7000)
+            with ws.db() as conn:
+                pages=vector_seo_workspace.page_rows(conn,vector_seo_workspace.core_rows(conn))
+                current=next((p for p in pages if p['url']==url),None)
+                if current:
+                    add('Текущая страница и подготовленные метатеги',{k:v for k,v in current.items() if k!='queries'},6000)
+                add('Известные адреса страниц',[{k:p[k] for k in ('url','title')} for p in pages],3500)
     elif kind=='material':
-        add('Карточка решения',{k:item.get(k) for k in ('title','problem','scope','goal','kpi','forecast','stage','direction')})
+        add('Карточка решения',{k:item.get(k) for k in ('title','problem','scope','goal','kpi','forecast','stage','direction','tasks','growthPrimaryKpi')})
         add('Техническое задание',item.get('researchDelivery',{}).get('brief',''))
+        refinement=ws.setting('growthAppliedRefinement:'+item['id'],{}) or ws.setting('growthRefinement:'+item['id'],{})
+        if refinement.get('applied'):
+            revision=refinement['result']['hypotheses'][0]
+            add('Последняя принятая проработка',revision,3500)
+            for evidence in refinement.get('sources',[]):
+                if evidence['id'] in revision['basis']:
+                    add(evidence['label'],evidence['content'],3500)
+        if branch:=item.get('growthBranch'):
+            source=ws.setting('growthRefinementDraft:'+branch['parent']+':'+branch['draft'],{})
+            hypotheses=source.get('result',{}).get('hypotheses',[])
+            if hypotheses:
+                idea=hypotheses[0];add('Самостоятельная связанная гипотеза',idea,3500)
+                for evidence in source.get('sources',[]):
+                    if evidence['id'] in idea['basis']:add(evidence['label'],evidence['content'],3500)
+        elif origin:=item.get('growthOrigin'):
+            import vector_growth
+            research=vector_growth.read(ws,origin['id'])['item']
+            index=origin['hypothesis']
+            hypothesis=research['result']['hypotheses'][index]
+            add('Выбранная гипотеза',hypothesis,3200)
+            for evidence in research['sources']:
+                if evidence['id'] in hypothesis['basis']:
+                    add(evidence['label'],evidence['content'],3500)
     if not result:
         add('Покрытие источников','Для этой задачи подтверждённые данные отсутствуют. Можно сформулировать гипотезу и недостающие данные.')
     return result
@@ -392,8 +422,8 @@ def read(ws, config, params):
     with ws.db() as conn:
         init(conn)
         rows = [dict(json.loads(row['result']),id=row['id'],request=row['input'],created=row['created'])
-                for row in conn.execute('SELECT * FROM vector_ai_drafts WHERE kind=? AND target=? ORDER BY rowid DESC LIMIT 8',
-                                        (kind,target))]
+                for row in conn.execute('SELECT * FROM vector_ai_drafts WHERE kind=? AND target=? ORDER BY rowid DESC LIMIT ?',
+                                        (kind,target,10000 if kind=='seo-text' else 8))]
     current=status(ws,config)
     if kind in ('research','research-material','research-decision') and item.get('archivedAt'):
         current.update(available=False,notice='Для продолжения восстановите исследование из архива.')
@@ -446,6 +476,13 @@ def run(ws, config, obj, conflict, now):
     prompt=clean(obj.get('prompt'),2500)
     with generation_guard(ws,(kind,target),conflict):
         context=sources(kind,item,ws,obj)
+        if kind=='material' and obj.get('previousDraft'):
+            with ws.db() as conn:
+                init(conn)
+                row=conn.execute("SELECT result FROM vector_ai_drafts WHERE id=? AND target=? AND kind='material'",(obj['previousDraft'],target)).fetchone()
+            if row:
+                old=json.loads(row['result'])
+                context.append({'id':f'S{len(context)+1}','label':'Предыдущее ТЗ для доработки','content':str(old.get('body',''))[:14000]})
         previous=read(ws,config,obj)['items'][:2] if kind=='research' else []
         history=[{'request':row['request'][:500],'answer':row['body'][:1300]} for row in reversed(previous)]
         result=call(ws,config,kind,prompt or KINDS[kind],context,history)

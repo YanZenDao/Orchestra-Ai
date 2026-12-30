@@ -11,7 +11,7 @@ import native_plan,indexer,entity_details,project_features,material_files,workfl
 from drive import Drive,NotConnected
 import local_plan
 import openai_generation
-import research_pilot,research_delivery,vector_seo,vector_ai
+import research_pilot,research_delivery,vector_seo,vector_ai,vector_growth
 
 HERE=Path(__file__).resolve().parent
 PRODUCT_ROOT=HERE.parents[1]
@@ -42,6 +42,7 @@ def versioned_assets(html):
 def atomic(path,raw):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_name(path.name+'.osr-tmp');tmp.write_bytes(raw);os.replace(tmp,path)
 class Conflict(Exception): pass
+class LocalSessionExpired(PermissionError): pass
 
 def render_shell(snapshot):
     """Product-owned UI source; customer snapshots and assets remain external."""
@@ -143,14 +144,31 @@ class Workspace:
         allowed={s['id'] for s in self.snapshot['analytics']['sections']}
         if not isinstance(value,list) or len(value)>len(allowed) or any(not isinstance(v,str) or v not in allowed for v in value):raise ValueError('Неизвестный подраздел аналитики')
         return list(dict.fromkeys(value))
-    def create_decision(self,obj):
+    def create_decision(self,obj,*,growth=None):
         title=str(obj.get('title','')).strip()
         if not title:raise ValueError('Укажите название')
         match=next((d for d in self.decisions() if d['title'].strip().casefold()==title.casefold()),None)
         if match:return {'decision':match,'existing':True}
         id='d-'+secrets.token_hex(6);d={k:str(obj.get(k,''))[:14000] for k in ['title','direction','scope','forecast','kpi','problem','goal','effort','dependencies']};d.update(id=id,priority=obj.get('priority','P2'),clientDecision='Не направлено',readiness='Черновик менеджера',planTasks=[],planTaskIds=[])
         d['analyticsSections']=self.validate_analytics(obj.get('analyticsSections',[]))
-        with self.db() as c:c.execute('INSERT INTO decisions(id,data,updated) VALUES(?,?,?)',(id,dumps(d),now()))
+        with self.db() as c:
+            stamp=now()
+            if growth:
+                if growth.get('origin'):d['growthOrigin']=growth['origin']
+                if growth.get('branch'):
+                    d['growthBranch']=growth['branch'];d['growthWorkflow']=True
+                d['rationale']=growth['rationale']
+                if growth.get('steps'):
+                    d['growthSteps']=growth['steps'];d['tasks']='\n'.join(growth['steps'])
+                if growth.get('primaryKpi'):d['growthPrimaryKpi']=growth['primaryKpi']
+                if growth.get('forecastRange'):d['forecastRange']=growth['forecastRange']
+                rng=d.get('forecastRange',{})
+                testing={'state':'Не начато','method':d['kpi'],'target':rng.get('base') or d['kpi'],'hypothesis':d['scope'],
+                         'forecast':d['forecast'],'forecastRange':rng}
+                if rng.get('baseline'):testing['baseline']=rng['baseline']
+                c.execute('INSERT INTO entity_details VALUES(?,?,?,?,?)',
+                          ('decision',id,dumps({'testing':testing,'materials':[],'briefs':[]}),1,stamp))
+            c.execute('INSERT INTO decisions(id,data,updated) VALUES(?,?,?)',(id,dumps(d),stamp))
         self.audit('decision-created',id,{'title':title});return {'decision':self.decision(id),'existing':False}
     def bootstrap(self):
         # Read screens remain usable while a network refresh owns the write lock.
@@ -180,6 +198,10 @@ class Workspace:
         workflow.enrich(self,data);testing_plan.enrich(data);external_reviews.enrich(self,data);data['approvalDrafts']=approval_plan.records(self);platform_catalog.enrich(self,data);result_model.enrich(self,data);lifecycle.enrich(self,data);project_registry.enrich(self,data);analytics_findings.enrich(self,data)
         if PROFILE.get('researchPilot'):
             research_delivery.enrich(self,data)
+        if PROFILE.get('vectorLive'):
+            current=vector_growth.stats(self)
+            historical=data.get('vectorStudyStats',{})
+            data['vectorStudyStats']={k:v+historical.get(k,0) for k,v in current.items()}
         with self.db() as c:files=[dict(r) for r in c.execute('SELECT * FROM files ORDER BY path')];jobs=[dict(r) for r in c.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT 20')]
         known={x['path'] for x in data['files']}
         for f in files:
@@ -629,26 +651,59 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host')!=self.server.origin.split('//')[1]:raise PermissionError('Недопустимый Host')
         if root:return
         cookies=self.headers.get('Cookie','').split('; ')
-        if self.session_cookie+'='+self.server.session not in cookies:raise PermissionError('Откройте ЛК на этом ноутбуке')
-        if post and (self.headers.get('Origin')!=self.server.origin or self.headers.get('X-OSR-CSRF')!=self.server.csrf):raise PermissionError('Запрос с другого сайта отклонён')
+        if post and self.headers.get('Origin')!=self.server.origin:raise PermissionError('Запрос с другого сайта отклонён')
+        if self.session_cookie+'='+self.server.session not in cookies or (post and self.headers.get('X-OSR-CSRF')!=self.server.csrf):
+            raise LocalSessionExpired('Сессия кабинета устарела. Обновите страницу.')
     def do_GET(self):
         try:
             u=urlparse(self.path);q=parse_qs(u.query);path=u.path
             if path=='/oauth/callback':
                 self.guard(root=True);self.ws.drive.callback(q);return self.send('<meta charset="utf-8"><h1>Google Drive подключён</h1><a href="/#system/connections">Вернуться в ЛК</a>'.encode(),ctype='text/html; charset=utf-8')
+            if path=='/api/session':
+                self.guard(root=True)
+                if (self.headers.get('X-OSR-Reconnect')!='1' or self.headers.get('Sec-Fetch-Site') not in (None,'same-origin')
+                        or self.headers.get('Origin') not in (None,self.server.origin)):
+                    raise PermissionError('Запрос с другого сайта отклонён')
+                return self.send({'csrf':self.server.csrf},cookie=True)
             self.guard(root=path in ('/','/index.html','/health'))
             if path=='/health':return self.send({'service':'osr-laptop','project':'gst','version':1})
             if path in ('/','/index.html'):
                 html=render_shell(self.ws.snapshot);html=html.replace('</head>','<script>window.OSR_BOOTSTRAP_PENDING=true;</script><link rel="stylesheet" href="/local.css"></head>');html=html.replace('</body>','<script>window.OSR_LOCAL={csrf:'+dumps(self.server.csrf)+'};</script><script src="/local.js"></script><script src="/iteration.js"></script><script src="/sections.js"></script><script src="/workflow.js"></script><script src="/compact.js"></script><script src="/refinement.js"></script><script src="/stage1a.js"></script><script src="/stage1b.js"></script><script src="/stage1c.js"></script><script src="/pa03.js"></script><script src="/pa05.js"></script><script src="/rules.js"></script><script src="/approval.js"></script><script src="/testing.js"></script><script src="/pa46.js"></script><script src="/openai.js"></script></body>')
                 if PROFILE.get('researchPilot'):
-                    html=html.replace('</head>','<link rel="stylesheet" href="/research_pilot.css"><link rel="stylesheet" href="/vector_ui.css"></head>').replace('</body>','<script src="/research_pilot.js"></script><script src="/vector_ui.js"></script><script src="/vector_seo_ui.js"></script><script src="/vector_ai_ui.js"></script></body>')
+                    html=html.replace('</head>','<link rel="stylesheet" href="/research_pilot.css"><link rel="stylesheet" href="/vector_ui.css"></head>').replace('</body>','<script src="/research_pilot.js"></script><script src="/vector_ui.js"></script><script src="/vector_seo_ui.js"></script><script src="/vector_ai_ui.js"></script><script src="/vector_growth_ui.js"></script><script src="/gst_analytics_ui.js"></script></body>')
                 return self.send(versioned_assets(html).encode(),ctype='text/html; charset=utf-8',cookie=True)
             if PROFILE.get('researchPilot') and path=='/api/vector/ai':
                 return self.send(vector_ai.read(self.ws,PROFILE.get('vectorAI',{}),{key:value[0] for key,value in q.items()}))
-            if PROFILE.get('researchPilot') and path=='/api/vector/seo':return self.send(vector_seo.read(self.ws,q))
+            if PROFILE.get('researchPilot') and path=='/api/vector/seo':return self.send(vector_seo.read(self.ws,q,PROFILE))
+            if PROFILE.get('vectorLive') and path=='/api/vector/seo/publication':
+                import vector_seo_documents
+                name,raw=vector_seo_documents.publication_download(self.ws,PROFILE.get('clientSource'),
+                    q.get('study',[''])[0],int(q.get('index',['0'])[0]))
+                return self.send(raw,ctype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                                 headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(name,safe='')})
+            if PROFILE.get('vectorLive') and path=='/api/vector/seo/document':
+                import vector_seo_documents
+                name,raw=vector_seo_documents.download(PROFILE.get('clientSource'),q.get('url',[''])[0],q.get('revision',[''])[0])
+                return self.send(raw,ctype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                                 headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(name,safe='')})
+            if PROFILE.get('vectorLive') and path=='/api/vector/seo/source':
+                import gst_seo_sources
+                original=gst_seo_sources.source_file(PROFILE.get('clientSource'),q.get('id',[''])[0])
+                return self.send(original.read_bytes(),ctype=mimetypes.guess_type(original.name)[0] or 'application/octet-stream',
+                                 headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(original.name,safe='')})
+            if PROFILE.get('vectorLive') and path=='/api/vector/analytics':
+                import gst_analytics
+                return self.send(gst_analytics.read(self.ws,PROFILE['clientSource'],q.get('id',[None])[0]))
+            if PROFILE.get('vectorLive') and path=='/api/vector/growth' and 'target_kind' in q:
+                return self.send(vector_growth.suggestions(self.ws,PROFILE,q['target_kind'][0],q.get('q',[''])[0][:200]))
+            if PROFILE.get('vectorLive') and path=='/api/vector/growth' and 'batch_id' in q:
+                return self.send(vector_growth.batch_work(self.ws,q.get('batch_id',[''])[0]))
+            if PROFILE.get('vectorLive') and path=='/api/vector/growth' and 'decision_id' in q:
+                return self.send(vector_growth.decision_work(self.ws,q['decision_id'][0]))
+            if PROFILE.get('researchPilot') and path=='/api/vector/growth':return self.send(vector_growth.read(self.ws,q.get('id',[None])[0]))
             if PROFILE.get('researchPilot') and path=='/api/research':
                 return self.send(research_pilot.read(self.ws,q.get('id',[None])[0],q.get('decision',[None])[0]))
-            if PROFILE.get('researchPilot') and path in ('/research_pilot.css','/research_pilot.js','/vector_ui.css','/vector_ui.js','/vector_seo_ui.js','/vector_ai_ui.js'):
+            if PROFILE.get('researchPilot') and path in ('/research_pilot.css','/research_pilot.js','/vector_ui.css','/vector_ui.js','/vector_seo_ui.js','/vector_ai_ui.js','/vector_growth_ui.js','/gst_analytics_ui.js'):
                 asset=HERE/path[1:];return self.send(asset.read_bytes(),ctype=mimetypes.guess_type(asset.name)[0])
             if path=='/api/bridge/package':
                 package=self.ws.setting('generationPackages',{}).get(q.get('id',[''])[0])
@@ -716,7 +771,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/analysis/review':return self.send(analytics_findings.review(self.ws,obj,Conflict,now))
             if PROFILE.get('researchPilot') and path=='/api/vector/ai':
                 return self.send(vector_ai.run(self.ws,PROFILE.get('vectorAI',{}),obj,Conflict,now))
-            if PROFILE.get('researchPilot') and path=='/api/vector/seo':return self.send(vector_seo.action(self.ws,obj,now))
+            if PROFILE.get('researchPilot') and path=='/api/vector/seo':return self.send(vector_seo.action(self.ws,obj,now,PROFILE))
+            if PROFILE.get('researchPilot') and path=='/api/vector/growth':return self.send(vector_growth.act(self.ws,PROFILE,obj,now,Conflict))
             if PROFILE.get('researchPilot') and path=='/api/research':
                 if obj.get('action') in ('handoff','release','measure','monitor_import'):
                     return self.send(research_delivery.workflow(self.ws,obj,Conflict,now))
@@ -732,7 +788,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Зафиксируйте передачу, релиз и замер в связанном мероприятии.')
                 return self.send(lifecycle.advance(self.ws,obj,Conflict,now,allow_local_rework=bool(PROFILE.get('researchPilot'))))
             if path=='/api/document/registry':return self.send(project_registry.save(self.ws,obj,Conflict,now))
-            if path=='/api/autosave':return self.send(autosave.save(self.ws,obj,Conflict,now))
+            if path=='/api/autosave':
+                if obj.get('action')=='check':return self.send(autosave.check(self.ws,obj.get('entry',{})))
+                return self.send(autosave.save(self.ws,obj,Conflict,now))
             if path=='/api/catalog/title':return self.send(platform_catalog.rename(self.ws,obj,Conflict,now))
             if path=='/api/catalog/link':return self.send(platform_catalog.mutate(self.ws,obj,Conflict,now))
             if path=='/api/participants':return self.send(project_library.save_participants(self.ws,obj,Conflict,now))
@@ -756,6 +814,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({'error':'Операция не найдена'},404)
         except Exception as e:self.error(e)
     def error(self,e):
+        if isinstance(e,LocalSessionExpired):
+            return self.send({'error':str(e),'code':'local_session_expired'},403)
         status=403 if isinstance(e,PermissionError) else 409 if isinstance(e,(Conflict,NotConnected)) else 400
         self.send({'error':str(e) if isinstance(e,(ValueError,PermissionError,Conflict,NotConnected)) else 'Операция не завершена: '+type(e).__name__},status)
 

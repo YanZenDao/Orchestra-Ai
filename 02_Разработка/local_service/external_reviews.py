@@ -36,6 +36,13 @@ def snapshot(ws,ids,full=False):
         detail=entity_details.get(ws,'decision',id)
         core={k:d.get(k,'') for k in ['id','title','goal','tasks','rationale','scope','forecast','kpi']}
         core.update(estimate=detail.get('estimate',{}),testing={k:detail.get('testing',{}).get(k,'') for k in ['method','period','target']})
+        if full and d.get('growthApprovalConcept'):
+            with ws.db() as conn:
+                existing=conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vector_ai_drafts'").fetchone()
+                concept=conn.execute("SELECT result FROM vector_ai_drafts WHERE id=? AND target=? AND kind='material'",(d['growthApprovalConcept'],id)).fetchone() if existing else None
+            if concept:
+                material=json.loads(concept['result'])
+                core['scope']=str(core.get('scope') or '')+'\n\nКонцепт · '+material['title']+'\n'+material['body']
         materials=detail['materials'][:]
         if d.get('materialUrl'):materials.append({'title':d.get('materialTitle','Материал'),'url':d['materialUrl']})
         if full and d.get('forecastRange'):
@@ -119,11 +126,16 @@ def apply_response(ws,id,response,now):
             data={k:v for k,v in d.items() if k not in ['stage','version','updated']};approve=response['action']=='approve';target='Согласовано' if approve else 'На проработке';data['lifecycleStage']=target
             data.setdefault('lifecycleHistory',[]).append({'at':now(),'actor':response['name'],'role':r['role'],'from':'На согласовании','to':target,'reason':response.get('comment') or 'Согласовано по ссылке','reviewId':id})
             if approve:
-                data['lastApproval']={'at':response.get('at') or now(),'actor':response['name'],'role':r['role'],'answer':'Согласовано','reason':response.get('comment') or 'Ответ по ссылке','version':d['version'],'reviewId':id}
-                draft=approval_plan.make_draft(data,entity_details.get(ws,'decision',d['id']),d['version']+1,now);drafts[draft['id']]=draft;data['approvalDraftId']=draft['id']
+                record={'at':response.get('at') or now(),'actor':response['name'],'role':r['role'],'answer':'Согласовано','reason':response.get('comment') or 'Ответ по ссылке','version':d['version'],'reviewId':id}
+                if d.get('growthApprovalConcept'):
+                    if r['role'] in data.get('growthApprovals',{}):return False
+                    target=lifecycle.record_role_approval(data,r['role'],record);data['lifecycleHistory'][-1]['to']=target
+                else:data['lastApproval']=record
+                if target=='Согласовано':
+                    draft=approval_plan.make_draft(data,entity_details.get(ws,'decision',d['id']),d['version']+1,now);drafts[draft['id']]=draft;data['approvalDraftId']=draft['id']
             else:
                 if data.get('lastApproval'):data.setdefault('approvalHistory',[]).append(data.pop('lastApproval'))
-                data['reworkReason']=response['comment']
+                data['reworkReason']=response['comment'];data.pop('growthApprovals',None);data.pop('growthApprovalConcept',None)
             changes.append((data,d['id']));core['revision']['decision']+=1
         r.update(response=response,applied=now(),postFingerprint=digest(json.dumps(post,ensure_ascii=False,sort_keys=True)),postContentFingerprint=digest(json.dumps([{k:v for k,v in core.items() if k!='revision'} for core in post],ensure_ascii=False,sort_keys=True)))
         with ws.db() as c:

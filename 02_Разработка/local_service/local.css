@@ -102,3 +102,9 @@
 .pa46-header-path{position:absolute;right:30px;bottom:4px;max-width:450px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .page-head:has(.pa46-original){align-items:flex-start}
 @media(max-width:767px){.topbar:has(.pa46-header-path){padding-bottom:10px}.pa46-original{max-width:100%}.pa46-header-path{position:static;display:block;max-width:100%;margin:8px 0;white-space:normal}.pa46-original .btn{min-height:44px}}
+.pa-journal-status{position:fixed;right:24px;bottom:24px;z-index:90;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 48px);padding:10px 12px;border:1px solid #d5d5d5;border-radius:10px;box-shadow:0 6px 24px #23232318;background:#fff;color:#232323;font-size:13px;line-height:1.4}
+.pa-journal-status button{flex:none;white-space:nowrap;margin:0;min-height:44px}
+.pa-journal-entry{padding:14px 0;border-bottom:1px solid #ddd}
+.pa-journal-entry:last-child{border-bottom:0}
+.pa-journal-entry p{margin:8px 0 12px}
+@media(max-width:600px){.pa-journal-status{right:12px;bottom:12px;max-width:calc(100vw - 24px);flex-wrap:wrap;gap:8px}}

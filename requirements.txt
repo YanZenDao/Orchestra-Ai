@@ -1,3 +1,6 @@
 certifi
 lxml
 openpyxl
+python-docx
+reportlab
+pypdf

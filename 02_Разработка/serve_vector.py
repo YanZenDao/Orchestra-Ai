@@ -1,5 +1,8 @@
 """Loopback preview of the Orchestra UI with an invented project and local-only actions."""
 import argparse
+import base64
+import csv
+from io import StringIO
 import json
 import os
 import secrets
@@ -58,7 +61,7 @@ def prepare():
             views.append({'id':key, 'title':report['title'], 'scope':'', 'period':research.PERIOD, 'defaultPeriod':'2026-11', 'periodOptions':[], 'kpis':[],
                           'charts':[], 'tables':[], 'sources':[], 'insights':[], 'limitations':[]})
     snapshot = {
-        'vectorCatalog': catalog,
+        'vectorCatalog': catalog, 'vectorLive': True, 'vectorDemo': True,
         'id': 'gst', 'name': 'Вектор', 'schemaVersion': 1, 'updatedAt': '2026-12-06T09:00:00Z',
         'rootUrl': '', 'navigationUrl': '', 'planUrl': '', 'conceptFolderUrl': '', 'structuresUrl': '',
         'strategy': {'goal': 'Упростить обращения по подбору оборудования и сервису',
@@ -82,6 +85,7 @@ def prepare():
     profile = {'name': snapshot['name'], 'shortName': 'Вектор', 'localRoot': str(CLIENT),
                'runtimeState': str(RUNTIME/'state'), 'frontendAssets': str(FRONTEND), 'frontendSource': str(FRONTEND),
                'planRelativePath': PLAN, 'planDriveId': '', 'planMaster': 'local', 'researchPilot': True,
+               'vectorLive': True, 'clientSource': str(CLIENT),
                'openai': {'enabled': False}, 'codexCli': {'enabled': False},
                'rulesPath': str(ORCHESTRA / '02_Разработка/local_service/Правила_v1.json'),
                'vectorAI': {'base': os.getenv('ORCHESTRA_QWEN_URL', ''),
@@ -90,6 +94,36 @@ def prepare():
     write_json(RUNTIME/'profile.json',profile)
     os.environ['OSR_PROJECT_CONFIG'] = str(RUNTIME/'profile.json')
     return profile
+
+
+def prepare_seo(workspace, now):
+    import vector_seo as seo
+    import vector_seo_workspace as pages
+    from gst_seo_sources import SITE
+
+    def load(kind, rows, **context):
+        data = StringIO()
+        csv.writer(data).writerows(rows)
+        seo.ingest(conn, dict(kind=kind, name=kind+'.csv',
+                   content=base64.b64encode(data.getvalue().encode()).decode(), **context), now)
+
+    with workspace.db() as conn:
+        seo.init(conn)
+        if conn.execute("SELECT 1 FROM vector_seo_imports LIMIT 1").fetchone():
+            return
+        core = [['query', 'group_name', 'баз. РФ', 'target_url']]
+        positions = [['query', 'date', 'position']]
+        for phrase, group, before, after, demand, url in vector_data.SEMANTICS:
+            core.append([phrase, group, demand, SITE+url])
+            positions.extend([[phrase, '2026-10-31', before], [phrase, '2026-11-30', after]])
+        load('core', core)
+        load('positions', positions, engine='Яндекс', region='Москва', device='Десктоп', owner='vector.example')
+        for phrase, _, _, _, _, url in vector_data.SEMANTICS:
+            pages.assign(conn, seo.keyword(phrase), SITE+url)
+        for url, h1, title, description, _ in vector_data.SEO_MAP:
+            value = dict(url=SITE+url, h1=h1, title=title, description=description)
+            conn.execute('INSERT INTO vector_seo_rows VALUES (?,?,?,?,?,?,?)',
+                         ('snippet', SITE+url, '', '2026-11-30', '', seo.dump(value), 'demo'))
 
 
 if __name__ == '__main__':
@@ -116,7 +150,7 @@ if __name__ == '__main__':
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ('/api/research', '/api/vector/seo', '/api/vector/ai', '/api/chat/message', '/api/bridge/build', '/api/bridge/generate-qwen', '/api/bridge/import', '/api/analysis/build', '/api/analysis/import', '/api/analysis/review', '/api/decision', '/api/decision/create', '/api/personal', '/api/lifecycle', '/api/autosave',
+            if path not in ('/api/research', '/api/vector/growth', '/api/vector/seo', '/api/vector/ai', '/api/chat/message', '/api/bridge/build', '/api/bridge/generate-qwen', '/api/bridge/import', '/api/analysis/build', '/api/analysis/import', '/api/analysis/review', '/api/decision', '/api/decision/create', '/api/personal', '/api/lifecycle', '/api/autosave',
                             '/api/approval-plan/preview', '/api/approval-plan/commit'):
                 return self.send({'error':'Действие недоступно в текущей конфигурации.'},403)
             return super().do_POST()
@@ -140,6 +174,7 @@ if __name__ == '__main__':
                 'businessType':'b2b','resultDefinition':'Понятный маршрут к обращению или материалу',
                 'metrics':metrics}},app.Conflict,app.now)
         vector_data.provision(server.workspace, CLIENT / PLAN, app.extract_plan, app.now)
+        prepare_seo(server.workspace, app.now)
         server.origin, server.csrf, server.session = origin,secrets.token_urlsafe(32),secrets.token_urlsafe(32)
         print(origin,flush=True)
         server.serve_forever()

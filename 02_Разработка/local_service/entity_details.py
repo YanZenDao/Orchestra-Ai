@@ -16,6 +16,9 @@ def resolve(ws,kind,id):
     if kind=='decision':
         d=ws.decision(id)
         if d:return d
+    if kind=='batch':
+        batch=next((b for b in ws.setting('solutionBatches',[]) if b['id']==id and b.get('sourceStudy')),None)
+        if batch:return batch
     if kind=='task':
         from app import extract_plan
         t=next((t for y in extract_plan(ws.root)['years'] for t in y['tasks'] if t['id']==id),None)

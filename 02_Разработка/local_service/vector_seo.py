@@ -1,5 +1,6 @@
 """Imports and observations for the local Vector SEO workspace."""
 import base64
+from collections import defaultdict
 import csv
 import hashlib
 import io
@@ -28,6 +29,50 @@ def value(cell):
 
 def keyword(text):
     return ' '.join(text.split()).casefold()
+
+
+# Query keys in exported observations are kept verbatim for historical comparisons.
+QUERY_PREFIX = re.compile(r'^\s*(?:(?:key[_ -]phrase|search[_ -]phrase|query|keyword)\s*:\s*)+',re.I)
+QUERY_OPERATOR = re.compile(r'(?<!\S)(?:site|url|inurl|host|link|related|cache)\s*:\s*\S+',re.I)
+QUERY_URL = re.compile(r'(?<!\S)(?:https?://|www\.)\S+',re.I)
+
+
+def clean_query(text):
+    text = QUERY_PREFIX.sub('',value(text))
+    text = QUERY_OPERATOR.sub(' ',text)
+    text = QUERY_URL.sub(' ',text)
+    text = re.sub(r'(?<!\S)#(?=[0-9a-f]{0,7}\d)[0-9a-f]{4,8}(?=\s|$)',' ',text,flags=re.I)
+    text = re.sub(r'(?<!\S)u/trfnthbyehu(?=\s|$)','екатеринбург',text,flags=re.I)
+    text = re.sub(r'[<>\[\]\u200b\ufeff]','',text)
+    if re.match(r'^с уважением\b',text,re.I) and re.search(r'\bтел\s*:',text,re.I):
+        return ''
+    return ' '.join(text.split())
+
+
+def clean_core(conn):
+    """Keep the source row while publishing a distinct, unmeasured working phrase."""
+    rows = conn.execute("SELECT key,payload,source FROM vector_seo_rows WHERE kind='core'").fetchall()
+    for key,raw,source in rows:
+        item = json.loads(raw)
+        phrase = clean_query(item.get('query'))
+        revised_key = keyword(phrase)
+        if phrase == item.get('query'):
+            continue
+        conn.execute('INSERT OR REPLACE INTO vector_seo_rows VALUES (?,?,?,?,?,?,?)',
+                     ('core_original',key,'','','',raw,source))
+        if revised_key == key:
+            item['query'] = phrase
+            conn.execute("UPDATE vector_seo_rows SET payload=? WHERE kind='core' AND key=?",(dump(item),key))
+            continue
+        if revised_key:
+            working = dict(query=phrase,group=item.get('group',''),frequencies={})
+            conn.execute('INSERT OR IGNORE INTO vector_seo_rows VALUES (?,?,?,?,?,?,?)',
+                         ('core',revised_key,'','','',dump(working),source))
+            conn.execute('''INSERT OR IGNORE INTO vector_seo_targets(key,url)
+                            SELECT ?,url FROM vector_seo_targets WHERE key=?''',(revised_key,key))
+            conn.execute('''INSERT OR IGNORE INTO vector_seo_core_edits(key,grp,excluded,manual_target)
+                            SELECT ?,grp,excluded,manual_target FROM vector_seo_core_edits WHERE key=?''',(revised_key,key))
+        conn.execute("DELETE FROM vector_seo_rows WHERE kind='core' AND key=?",(key,))
 
 
 def domain(text):
@@ -71,7 +116,7 @@ def number(cell, *, position=False):
     return result
 
 
-def file_rows(raw, suffix):
+def file_rows(raw, suffix, kind=None):
     if suffix == '.xlsx':
         try:
             with ZipFile(io.BytesIO(raw)) as archive:
@@ -83,7 +128,7 @@ def file_rows(raw, suffix):
         except Exception as exc:
             raise ValueError('Не удалось открыть XLSX.') from exc
         try:
-            yield from book.worksheets[0].values
+            yield from (book['Полное СЯ'] if kind=='core' and 'Полное СЯ' in book.sheetnames else book.worksheets[0]).values
         finally:
             book.close()
     else:
@@ -118,9 +163,23 @@ def records(kind, rows, scope, owner):
             if not phrase:
                 continue
             group = get(row, 'group_name', 'группа', 'имя группы')
+            frequencies = {}
+            region_aliases = {'мск':'Москва','рф':'Россия','екб':'Екатеринбург','мгн':'Магнитогорск','без региона':'Без региона'}
+            for i, label in enumerate(columns):
+                matched = re.fullmatch(r'(баз\.|фраз\.) (.+)',label)
+                if matched and i<len(row):
+                    measure = 'широкая' if matched[1]=='баз.' else 'в кавычках'
+                    region = region_aliases.get(matched[2],matched[2].capitalize())
+                    measured = number(row[i])
+                    if measured is not None:
+                        frequencies[region+' · '+measure] = measured
+                elif ' · ' in label and i<len(row):
+                    region, measure = label.rsplit(' · ',1)
+                    if measure in ('широкая','в кавычках') and (measured:=number(row[i])) is not None:
+                        frequencies[region.capitalize()+' · '+measure] = measured
             yield keyword(phrase), '', '', '', dict(query=phrase, group=group,
-                folder=get(row, 'group_folder_path', 'путь группы'), frequency=number(get(row, frequency_col)),
-                target=checked_url(get(row, 'target_url', 'целевой url', 'целевая ссылка', 'url'), relative=True),
+                folder=get(row, 'group_folder_path', 'путь группы'), frequency=number(get(row, frequency_col)), frequencies=frequencies,
+                target=checked_url(get(row, 'target_url', 'целевой url', 'целевая ссылка', 'предварительный url', 'url'), relative=True),
                 frequencySource=frequency_col if frequency_col in columns else '')
         return
     if kind == 'technical' and 'url' in columns and any(name in columns for name in ('check', 'проверка')):
@@ -245,12 +304,18 @@ def ingest(conn, obj, now):
     if receipt:
         return {'count': receipt[0], 'duplicate': True}
     parsed = {}
-    file = file_rows(raw, suffix)
+    file = file_rows(raw, suffix, kind)
     try:
         for i, row in enumerate(records(kind, file, scope, owner)):
             if i >= 500_000:
                 raise ValueError('В файле больше 500 000 наблюдений. Разбейте его по датам или группам.')
             key, context, day, entry, payload = row
+            if kind=='core':
+                previous=conn.execute("SELECT payload FROM vector_seo_rows WHERE kind='core' AND key=?",(key,)).fetchone()
+                if previous:
+                    old=json.loads(previous[0])
+                    payload={**old,**{k:v for k,v in payload.items() if v not in ('',None,{})},
+                             'frequencies':{**old.get('frequencies',{}),**payload.get('frequencies',{})}}
             parsed[(key, context, day, entry)] = dump(payload)
     finally:
         file.close()
@@ -264,24 +329,32 @@ def ingest(conn, obj, now):
              for (key, _, _, _), payload in parsed.items()))
     conn.execute('INSERT INTO vector_seo_imports VALUES (?,?,?,?,?,?,?)',
                  (source, kind, name, scope, owner, now(), len(parsed)))
+    if kind in ('core','positions'):
+        import vector_seo_workspace
+        vector_seo_workspace.init(conn)
+        clean_core(conn)
     return {'count': len(parsed), 'duplicate': False}
 
 
-def action(ws, obj, now):
+def action(ws, obj, now, profile=None):
+    if value(obj.get('action')).startswith('workspace-'):
+        import vector_seo_workspace
+        return vector_seo_workspace.action(ws,obj,now,profile or {})
     with ws.lock, ws.db() as conn:
         init(conn)
         if obj.get('action') == 'import':
             return ingest(conn, obj, now)
         if obj.get('action') == 'assign':
-            key = keyword(value(obj.get('key')))
-            if not conn.execute("SELECT 1 FROM vector_seo_rows WHERE kind='core' AND key=?", (key,)).fetchone():
-                raise ValueError('Запрос отсутствует в ядре.')
-            url = checked_url(value(obj.get('url'))[:2000], relative=True)
-            if url:
-                conn.execute('INSERT OR REPLACE INTO vector_seo_targets VALUES (?,?)', (key, url))
-            else:
-                conn.execute('DELETE FROM vector_seo_targets WHERE key=?', (key,))
-            return {'ok': True}
+            import vector_seo_workspace
+            vector_seo_workspace.init(conn)
+            key=keyword(value(obj.get('key')))
+            url=checked_url(value(obj.get('url'))[:2000],relative=True)
+            current=conn.execute('SELECT url FROM vector_seo_targets WHERE key=?',(key,)).fetchone()
+            before=current['url'] if current else ''
+            vector_seo_workspace.assign(conn,key,url)
+            if before!=url:
+                vector_seo_workspace.record_assignments(conn,[dict(key=key,before=before,after=url)],now)
+            return {'ok':True}
         if obj.get('action') == 'favorite':
             key = domain(obj.get('domain'))[:160]
             if not key:
@@ -294,13 +367,68 @@ def action(ws, obj, now):
         raise ValueError('Неизвестное действие SEO.')
 
 
-def read(ws, args):
+def competitor_snapshot(conn, scope, requested_day, site, core):
+    days = [row[0] for row in conn.execute(
+        "SELECT DISTINCT day FROM vector_seo_rows WHERE kind='serp' AND scope=? ORDER BY day DESC", (scope,))]
+    day = requested_day if requested_day in days else next(iter(days), '')
+    scope_parts = scope.split(' / ', 2)
+    region = re.sub(r'\s+\([^)]*\)$', '', scope_parts[1]).strip() if len(scope_parts)>1 else ''
+    demand = {row['key']: row['frequencies'].get(region+' · в кавычках')
+              for row in core if row['status'] != 'excluded'}
+    measured_keys = set()
+    sites = defaultdict(dict)
+    for row in conn.execute("""SELECT key,payload FROM vector_seo_rows
+        WHERE kind='serp' AND scope=? AND day=? ORDER BY CAST(entry AS INTEGER), key""", (scope, day)):
+        if row['key'] not in demand:
+            continue
+        item = json.loads(row['payload'])
+        measured_keys.add(row['key'])
+        host, rank = domain(item.get('domain')), item.get('rank')
+        if not host or not isinstance(rank, int) or rank < 1:
+            continue
+        urls = sites[host].setdefault(row['key'], {})
+        url = item.get('url') or ''
+        urls.setdefault(url, dict(query=item['query'], rank=rank, url=url))
+    demand_keys = {key for key in measured_keys if demand[key] is not None}
+    total_demand = sum(demand[key] for key in demand_keys)
+    metrics = {}
+    for host, matches in sites.items():
+        best = {key:min(item['rank'] for item in hits.values()) for key,hits in matches.items()}
+        urls = {url.split('#',1)[0] for hits in matches.values() for url in hits if url}
+        top10 = [key for key, rank in best.items() if rank <= 10]
+        top3 = [key for key, rank in best.items() if rank <= 3]
+        metrics[host] = dict(visible=len(best), top10=len(top10), top3=len(top3), landings=len(urls) if urls else None,
+            demand10=sum(demand[key] for key in top10 if key in demand_keys) if not top10 or demand_keys.intersection(top10) else None,
+            demand3=sum(demand[key] for key in top3 if key in demand_keys) if not top3 or demand_keys.intersection(top3) else None,
+            average=round(sum(best.values())/len(best),1))
+    site_rows = sorted((item for hits in sites.get(site, {}).values()
+                        for item in hits.values() if item['url'] or len(hits)==1),
+                       key=lambda item:(item['rank'],item['query'],item['url']))
+    return dict(days=days,day=day,region=region,queryCount=len(measured_keys),demandCount=len(demand_keys),
+                totalDemand=total_demand,metrics=metrics,siteRows=site_rows)
+
+
+def read(ws, args, profile=None):
     get = lambda key: args.get(key, [''])[0]
     with ws.db() as conn:
         init(conn)
+        import vector_seo_workspace
+        vector_seo_workspace.init(conn)
+        if get('view') in vector_seo_workspace.VIEWS:
+            view=get('view')
+            result=vector_seo_workspace.read(conn,args,view)
+            if profile and profile.get('vectorLive') and (view=='texts' or view=='page' and get('documents')=='1'):
+                import vector_seo_documents
+                vector_seo_documents.attach(profile.get('clientSource'),result,view,get('url'),get('revision'))
+            return result
         imports = [dict(row) for row in conn.execute(
             'SELECT * FROM vector_seo_imports ORDER BY rowid DESC LIMIT 50')]
         scopes = [row[0] for row in conn.execute("SELECT DISTINCT scope FROM vector_seo_imports WHERE scope<>'' ORDER BY scope")]
+        scope_dates = {}
+        if get('view')=='competitors':
+            scope_dates = dict(conn.execute(
+                "SELECT scope,MAX(day) FROM vector_seo_rows WHERE kind='serp' AND scope<>'' GROUP BY scope ORDER BY MAX(day) DESC,scope"))
+            scopes = list(scope_dates)
         scope = get('scope') if get('scope') in scopes else (scopes[0] if scopes else '')
         owner = conn.execute("SELECT owner FROM vector_seo_imports WHERE scope=? AND owner<>'' LIMIT 1", (scope,)).fetchone()
         favorites = [row[0] for row in conn.execute('SELECT domain FROM vector_seo_favorites ORDER BY domain')]
@@ -315,12 +443,22 @@ def read(ws, args):
         params = (kind, query, query)
         lookup = ' FROM vector_seo_rows r LEFT JOIN vector_seo_targets t ON t.key=r.key '
         total = conn.execute('SELECT COUNT(*)'+lookup+filter_sql, params).fetchone()[0]
-        sql = '''SELECT r.key,r.day,r.payload,t.url,i.name FROM vector_seo_rows r
-                 LEFT JOIN vector_seo_targets t ON t.key=r.key LEFT JOIN vector_seo_imports i ON i.id=r.source '''
+        sql = '''SELECT r.key,r.day,r.payload,t.url,i.name,e.grp FROM vector_seo_rows r
+                 LEFT JOIN vector_seo_targets t ON t.key=r.key LEFT JOIN vector_seo_imports i ON i.id=r.source
+                 LEFT JOIN vector_seo_core_edits e ON e.key=r.key '''
         def pack(row):
-            return dict(json.loads(row['payload']), key=row['key'], day=row['day'],
-                        assigned=row['url'] or '', source=row['name'] or '')
-        rows = [pack(row) for row in conn.execute(sql+filter_sql+' ORDER BY r.key,r.day DESC,r.entry LIMIT ? OFFSET ?',
+            payload=json.loads(row['payload'])
+            if row['grp'] is not None and 'query' in payload:
+                payload['group']=row['grp']
+            return dict(payload, key=row['key'], day=row['day'], assigned=row['url'] or '', source=row['name'] or '')
+        ordering='r.key,r.day DESC,r.entry'
+        if kind=='technical':
+            field={'url':'r.key','check':"json_extract(r.payload,'$.check')",
+                   'state':"json_extract(r.payload,'$.state')",'day':'r.day'}.get(get('sort'))
+            if field:
+                direction='DESC' if get('order')=='desc' else 'ASC'
+                ordering=f"NULLIF({field},'') IS NULL,{field} {direction},r.key,r.day DESC,r.entry"
+        rows = [pack(row) for row in conn.execute(sql+filter_sql+' ORDER BY '+ordering+' LIMIT ? OFFSET ?',
                                                  (*params, PAGE_SIZE, page*PAGE_SIZE))]
         if get('assigned') == '1':
             for row in rows:
@@ -334,19 +472,18 @@ def read(ws, args):
         evidence = {}
         map_rows = []
         monitoring = []
+        comparison = {}
         view = get('view')
-        if view == 'competitors' and not selected and scope:
-            map_rows = [dict(row) for row in conn.execute('''WITH latest AS (
-                    SELECT key, MAX(day) AS day FROM vector_seo_rows WHERE kind='serp' AND scope=? GROUP BY key
-                ), observed AS (
-                    SELECT r.key,r.day, CAST(r.entry AS INTEGER) AS rank,
-                           lower(json_extract(r.payload,'$.domain')) AS domain,json_extract(r.payload,'$.query') AS phrase
-                    FROM vector_seo_rows r JOIN latest l ON r.key=l.key AND r.day=l.day WHERE r.kind='serp' AND r.scope=?
-                )
-                SELECT domain, COUNT(DISTINCT key) AS coverage, MIN(rank) AS rank,
-                       MIN(day) AS firstDay, MAX(day) AS lastDay, MIN(phrase) AS example
-                FROM observed WHERE domain IS NOT NULL GROUP BY domain ORDER BY coverage DESC,rank,domain LIMIT 100''',
-                (scope, scope))]
+        registry = {}
+        if view=='competitors':
+            registry={'domains':vector_seo_workspace.source_rows(conn,'competitor'),
+                      'client':vector_seo_workspace.source_rows(conn,'client_competitor'),
+                      'landings':vector_seo_workspace.source_rows(conn,'landing')}
+        if view == 'competitors' and not selected:
+            site = domain(get('site'))
+            comparison = competitor_snapshot(conn, scope, get('day'), site, vector_seo_workspace.core_rows(conn))
+            map_rows = sorted(comparison['metrics'], key=lambda host:
+                (-comparison['metrics'][host]['visible'], comparison['metrics'][host]['average'], host))[:100]
         if view == 'positions' and not selected and owner:
             monitoring = [dict(json.loads(row['payload']), assigned=row['url'], day=row['day'],
                 previousDay=row['previousDay'], previousRank=row['previousRank']) for row in conn.execute('''
@@ -380,5 +517,5 @@ def read(ws, args):
                     ORDER BY r.day DESC LIMIT 40''', (url,))]
             evidence = {'core':query_row,'positions':positions,'serp':serp,'days':days,'day':day,'technical':technical}
         return dict(imports=imports, counts=counts, rows=rows, total=total, page=page, pageSize=PAGE_SIZE,
-                    scopes=scopes, scope=scope, owner=owner[0] if owner else '', favorites=favorites, evidence=evidence,
-                    mapRows=map_rows, monitoring=monitoring)
+                    scopes=scopes, scopeDates=scope_dates, scope=scope, owner=owner[0] if owner else '', favorites=favorites, evidence=evidence,
+                    mapRows=map_rows, monitoring=monitoring, competitorRegistry=registry, comparison=comparison)

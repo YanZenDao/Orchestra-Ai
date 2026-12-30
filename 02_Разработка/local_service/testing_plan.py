@@ -33,8 +33,8 @@ def guard(ws,kind,id,detail,testing=None,core=None):
         if len(before)!=len(after) or any(any(a.get(k,'')!=b.get(k,'') for k in ['name','unit','baseline','plan','source']) for a,b in zip(before,after)):raise ValueError('KPI и план проверки зафиксированы; можно вносить только фактический результат.')
 
 def freeze(d,t,now):
-    rng=d.get('forecastRange') or t.get('forecastRange',{})
-    if not all(str(rng.get(k,'')).strip() for k in ['pessimistic','base','optimistic','assumptions','horizon']):raise ValueError('Перед стартом заполните три сценария, допущения и срок прогноза')
+    rng=d['plannedForecast'].get('range',{}) if d.get('plannedForecast') else d.get('forecastRange') or t.get('forecastRange',{})
+    if (not d.get('growthOrigin') or d.get('kpiMetricIds')) and not all(str(rng.get(k,'')).strip() for k in ['pessimistic','base','optimistic','assumptions','horizon']):raise ValueError('Перед стартом заполните три сценария, допущения и срок прогноза')
     if any(t.get(k) in (None,'') for k in ['method','baseline','target','period','releaseDate']):raise ValueError('Перед стартом укажите метод, исходную точку, цель, период и дату релиза')
     calc=t.get('calculator') or {};estimate=calculate(calc) if all(calc.get(k) not in (None,'') for k in ['conversion','effect','traffic']) else None
     if t.get('methodKey')=='varioqub' and estimate is None:raise ValueError('Для A/B-теста заполните калькулятор срока')

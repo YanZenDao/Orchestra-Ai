@@ -4,12 +4,12 @@ const vectorAiDraftCache = new Map();
 const localAiLabels = {
     research:{title:'Диалог с агентом',prompt:'Вопрос по исследованию',placeholder:'Например, какой вывод можно сделать и каких данных не хватает?',button:'Сформировать выводы'},
     decision:{title:'Черновик SEO-решения с Qwen UM',prompt:'Что уточнить в предложении',placeholder:'Например, предложить изменение с измеримым результатом',button:'Подготовить предложение'},
-    material:{title:'Материалы с Qwen UM',prompt:'Какой материал нужен',placeholder:'Например, ТЗ с критериями приёмки или текст для клиента',button:'Подготовить материал'},
+    material:{title:'Дополнительные материалы',prompt:'Что подготовить с Qwen UM?',placeholder:'Например, ТЗ с критериями приёмки или текст для клиента',button:'Подготовить материал'},
     'analysis-report':{title:'Анализ отчёта с Qwen UM',prompt:'Вопрос по этому срезу',placeholder:'Например, что стоит проверить по данным отчёта?',button:'Сформировать выводы'},
     'research-decision':{title:'Решение из исследования с Qwen UM',prompt:'Что уточнить в решении',placeholder:'Например, предложить изменение с понятным способом замера',button:'Сформировать решение'},
     'research-material':{title:'Материал исследования с Qwen UM',prompt:'Уточнение к материалу',placeholder:'Например, для кого готовится материал и какие детали нужны?',button:'Сформировать материал'},
     'task-material':{title:'Материалы мероприятия с Qwen UM',prompt:'Какой материал нужен',placeholder:'Например, ТЗ для исполнителя',button:'Подготовить материал'},
-    'seo-text':{title:'SEO-текст с Qwen UM',prompt:'Что подготовить',placeholder:'Например, Title, Description и план текста для страницы',button:'Подготовить черновик'}
+    'seo-text':{title:'SEO-текст и ТЗ с Qwen UM',prompt:'Уточнение к заданию · необязательно',placeholder:'Например, раскрыть отраслевые сценарии или добавить блок FAQ',button:'Сформировать SEO-текст и ТЗ'}
 };
 
 function vectorAiPanel(kind, fields={}) {
@@ -51,7 +51,7 @@ function vectorAiDraw(panel, data) {
     form.elements.prompt.disabled = !data.available;
     form.querySelector('button').disabled = !data.available;
     panel.querySelector('[role="status"]').textContent = data.notice || (data.available?'':'Qwen UM ожидает настройки подключения.');
-    panel.querySelector('.vector-ai-drafts').innerHTML = data.items.map((row,i)=>vectorAiDraftMarkup(row,kind,i===0)).join('');
+    panel.querySelector('.vector-ai-drafts').innerHTML = data.items.map((row,i)=>vectorAiDraftMarkup(row,kind,kind==='seo-text'&&query.get('draft')?row.id===query.get('draft'):i===0)).join('');
 }
 
 function vectorAiLoad(panel) {
@@ -168,7 +168,7 @@ localSystem=function() {
             'Помощники разделов отвечают через Qwen UM с учётом контекста проекта.')
         : html;
     return connections+'<section class="panel vector-widget vector-ai-panel"><h2>Qwen UM</h2>'
-        +'<p>'+esc(LIVE.status.vectorAI.model)+'</p><div><button class="btn" type="button" data-vector-ai-check>Проверить оба сервера</button></div>'
+        +'<p>Основной · '+esc(LIVE.status.vectorAI.model)+'</p><p>Резервный · '+esc(LIVE.status.vectorAI.backupModel||LIVE.status.vectorAI.model)+'</p><div><button class="btn" type="button" data-vector-ai-check>Проверить оба сервера</button></div>'
         +'<div role="status" id="vector-ai-connections"></div></section>';
 };
 
@@ -181,7 +181,7 @@ document.addEventListener('click',async event=>{
     try {
         const {nodes}=await localAPI('vector/ai?checkNodes=1');
         message.innerHTML=Object.values(nodes).map(node=>
-            '<p>'+esc(node.label)+' · '+esc(node.address)+' · '+esc(node.status)+(node.busy?' · выполняется запрос':'')+'</p>').join('');
+            '<p>'+esc(node.label)+' · '+esc(node.address)+' · '+esc(node.model||'')+' · '+esc(node.status)+(node.busy?' · выполняется запрос':'')+'</p>').join('');
     } catch (error) {
         message.textContent=error.message;
     } finally { button.disabled=false; }

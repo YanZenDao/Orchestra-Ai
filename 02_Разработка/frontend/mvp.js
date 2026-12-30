@@ -158,5 +158,14 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{if(!e.target.matches('[data-note]'))return;const p=ps(),id=e.target.dataset.note;p[id]={...p[id],note:e.target.value};save(PREF,personal)});
 document.addEventListener('change',e=>{if(!e.target.matches('[data-decision-status]'))return;const id=e.target.dataset.decisionStatus,d=project().decisions.find(x=>x.id===id);if(!d)return;const p=ps(),before=workStatus(d),after=e.target.value;if(!WORK_STATUSES.includes(after))return;p[id]={...p[id],status:after,updatedAt:new Date().toISOString()};logChange(d,before,after);save(PREF,personal);decisionRows();toast('Рабочий статус сохранён. План мероприятий не изменён.')});
-window.addEventListener('hashchange',()=>{parseRoute();render();closeMobileSidebar();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{
+    const update=()=>{
+        parseRoute();
+        render();
+        closeMobileSidebar();
+        window.scrollTo({top:0,left:0,behavior:'instant'});
+    };
+    if(typeof vectorNavigate==='function') vectorNavigate(update);
+    else update();
+});
 extra=Array.isArray(extra)?extra:[];parseRoute();render();syncSidebar();storedProjects().then(items=>{const merged=new Map(extra.map(x=>[x.id,x]));items.forEach(x=>{if(!merged.has(x.id)||Date.parse(x.updatedAt)>=Date.parse(merged.get(x.id).updatedAt))merged.set(x.id,x)});extra=[...merged.values()];render()});

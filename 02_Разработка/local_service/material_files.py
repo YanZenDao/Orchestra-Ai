@@ -6,11 +6,11 @@ import entity_details
 MAX_BYTES=10*1024*1024
 EXTENSIONS={'.pdf','.doc','.docx','.xls','.xlsx','.xlsm','.ppt','.pptx','.txt','.md','.csv','.tsv','.png','.jpg','.jpeg','.webp','.gif','.svg'}
 
-def add(ws,obj,Conflict,now):
+def add(ws,obj,Conflict,now,*,generated_html=False):
     name=obj.get('name','');encoded=obj.get('content','')
     if not isinstance(name,str) or not 1<=len(name)<=200 or '/' in name or '\\' in name or any(ord(c)<32 for c in name):raise ValueError('Недопустимое имя файла')
     name=unicodedata.normalize('NFC',name)
-    if Path(name).suffix.lower() not in EXTENSIONS:raise ValueError('Поддерживаются документы, таблицы, презентации, изображения и текстовые файлы')
+    if Path(name).suffix.lower() not in EXTENSIONS and not (generated_html and Path(name).suffix.lower()=='.html'):raise ValueError('Поддерживаются документы, таблицы, презентации, изображения и текстовые файлы')
     if not isinstance(encoded,str) or len(encoded)>4*((MAX_BYTES+2)//3):raise ValueError('Файл должен быть не больше 10 МБ')
     try:raw=base64.b64decode(encoded,validate=True)
     except (ValueError,binascii.Error):raise ValueError('Не удалось прочитать содержимое файла') from None

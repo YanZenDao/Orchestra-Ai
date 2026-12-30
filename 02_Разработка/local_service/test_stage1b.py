@@ -70,6 +70,37 @@ class Stage1BTest(unittest.TestCase):
         from project_library import participants
         items=[p for p in participants(self.ws)['items'] if not p.get('isGST')];items[0]['name']='Уточнённое название';r=autosave.save(self.ws,{'kind':'participants','id':'gst','version':0,'mutationId':'c','data':{'items':items}},Conflict,now);self.assertEqual(r['version'],1)
 
+    def test_autosave_recovery_recognizes_confirmed_and_equal_edits_only(self):
+        self.migration();d=self.ws.decisions()[0];identifier=d['id']
+        entry={'key':'decision:'+identifier,'kind':'decision','id':identifier,'version':d['version'],'detailVersion':0,'mutationId':'recovery','data':{'core':{'note':'Правка'}}}
+        self.assertFalse(autosave.check(self.ws,entry)['saved'])
+        autosave.save(self.ws,entry,Conflict,now)
+        self.assertTrue(autosave.check(self.ws,{**entry,'conflict':True})['saved'])
+        self.assertTrue(autosave.check(self.ws,{**entry,'mutationId':'different','conflict':True})['saved'])
+        changed={**entry,'mutationId':'unsaved','data':{'core':{'note':'Другая правка'}}}
+        self.assertFalse(autosave.check(self.ws,changed)['saved'])
+        self.patch(identifier,{'note':'Более новая правка'})
+        version=self.ws.decision(identifier)['version']
+        self.assertTrue(autosave.check(self.ws,entry)['saved'])
+        self.assertFalse(autosave.check(self.ws,{**entry,'mutationId':'different'})['saved'])
+        self.assertEqual(self.ws.decision(identifier)['version'],version)
+        self.assertEqual(self.ws.decision(identifier)['note'],'Более новая правка')
+
+    def test_autosave_recovery_preserves_accepted_refinement(self):
+        self.migration();d=self.ws.decisions()[0];identifier=d['id']
+        fields=('title','goal','scope','problem','rationale','kpi','tasks')
+        old={k:d.get(k,'') for k in fields}
+        current={**d,'title':'Новое название','scope':'Доработанная версия','growthRevisions':[{'at':'2026-12-22T10:00:00+00:00','before':old}]}
+        with self.ws.db() as c:
+            data={k:v for k,v in current.items() if k not in ('version','stage','updated')}
+            c.execute('UPDATE decisions SET data=?,version=version+1 WHERE id=?',(json.dumps(data,ensure_ascii=False),identifier))
+        entry={'kind':'decision','id':identifier,'version':d['version'],'mutationId':'legacy-snapshot','data':{'core':old},'at':1797937200000}
+        self.assertTrue(autosave.check(self.ws,entry)['saved'])
+        self.assertFalse(autosave.check(self.ws,{**entry,'data':{'core':{**old,'note':'Новая заметка'}}})['saved'])
+        self.assertFalse(autosave.check(self.ws,{**entry,'data':{'core':{'title':old['title']}}})['saved'])
+        self.assertFalse(autosave.check(self.ws,{**entry,'version':d['version']+1})['saved'])
+        self.assertEqual(self.ws.decision(identifier)['title'],'Новое название')
+
     def test_approval_invalidated_by_substantive_edit(self):
         self.migration();d=self.ws.decisions()[0]
         with self.ws.db() as c:

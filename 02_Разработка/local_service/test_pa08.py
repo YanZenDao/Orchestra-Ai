@@ -81,6 +81,71 @@ class PA08Test(unittest.TestCase):
   saved=extract_plan(self.root)['years'][0]['tasks'][0]
   self.assertEqual(saved['description'],args['fields']['description'])
   self.assertEqual(saved['id'],task['id'])
+ def test_local_vector_creates_next_year_only_on_confirmation(self):
+  import app,datetime
+  self.ws.plan_master='local';d,draft=self.approved()
+  year=str(datetime.date.today().year+1);date=year+'-01-29'
+  with patch.dict(app.PROFILE,{'vectorLive':True}):
+   p=ap.preview(self.ws,{'id':draft['id'],'year':year,'month':1,'date':date,'assignee':'Разработчик','planHash':sha(self.original)},Conflict,now)
+   self.assertEqual((self.root/PLAN).read_bytes(),self.original)
+   self.assertIn('будет создан лист',p['message'])
+   result=ap.commit(self.ws,{'draftId':p['draftId']},Conflict,now)
+   self.assertTrue(ap.commit(self.ws,{'draftId':p['draftId']},Conflict,now)['idempotent'])
+  plan=extract_plan(self.root);tasks=next(y['tasks'] for y in plan['years'] if y['year']==year)
+  self.assertEqual([task['id'] for task in tasks],[result['taskId']]);self.assertEqual(ed.get(self.ws,'task',result['taskId'])['planDraft']['date'],date)
+  linked=self.ws.decision(d['id']);self.assertEqual(linked['plannedForecast']['range'],d['forecastRange'])
+  self.assertEqual(ed.get(self.ws,'task',result['taskId'])['testing']['forecastRange'],d['forecastRange'])
+  with ZipFile(BytesIO(self.original)) as before,ZipFile(self.root/PLAN) as after:
+   self.assertEqual({name for name in before.namelist() if before.read(name)!=after.read(name)},{'xl/workbook.xml','xl/_rels/workbook.xml.rels','[Content_Types].xml'})
+ def test_combined_growth_approval_preserves_role_receipts(self):
+  d=ready(self.ws);data={k:v for k,v in d.items() if k not in ('version','stage','updated')};data.update(growthApprovalConcept='test-concept',growthApprovals={})
+  with self.ws.db() as c:c.execute('UPDATE decisions SET data=? WHERE id=?',(json.dumps(data,ensure_ascii=False),d['id']))
+  result=lifecycle.advance(self.ws,{'id':d['id'],'version':d['version'],'target':'Согласовано','approvalRoles':['manager','client']},Conflict,now)
+  self.assertEqual(result['lifecycleStage'],'Согласовано');self.assertEqual(set(result['growthApprovals']),{'manager','client'})
+  self.assertEqual(len([draft for draft in ap.records(self.ws) if draft['decisionId']==d['id']]),1)
+ def test_additional_visual_material_after_approval_preserves_agreement(self):
+  import vector_growth as growth
+  d,_=self.approved()
+  self.assertEqual(d['lifecycleStage'],'Согласовано')
+  approval={'draft':'approved-spec','kind':'spec','reviewed':True,'version':d['version']}
+  self.ws.set('growthConcept:'+d['id'],approval)
+  request={'action':'decision-concept','decision':d['id'],'version':d['version']}
+  with patch.object(growth,'bank_visual',return_value={'generated':True}) as generate:
+   self.assertTrue(growth.decision_action(self.ws,{'vectorLive':True},request,now,Conflict)['generated'])
+   generate.assert_called_once()
+  self.assertTrue(growth.decision_work(self.ws,d['id'])['canGenerateMaterials'])
+  self.ws.set('growthVisual:'+d['id'],{'draft':'visual-test','version':d['version'],'reviewed':False,'kind':'visual','data':{'title':'Тестовый макет'}})
+  reviewed=growth.decision_action(self.ws,{'vectorLive':True},{**request,'action':'decision-review','materialKind':'visual','draft':'visual-test'},now,Conflict)
+  self.assertTrue(reviewed['concept']['reviewed'])
+  self.assertEqual(self.ws.setting('growthConcept:'+d['id']),approval)
+  self.assertEqual(self.ws.decision(d['id']),d)
+
+ def test_competitor_reference_uses_actual_evidence_url(self):
+  import vector_growth as growth
+  refs=growth.competitor_references([
+   {'id':'S1','label':'HTML конкурента · Пример · Страница предложения','link':'https://example.org/offer','content':'незавершённый JSON'},
+   {'id':'S2','label':'Посадочные конкурентов','content':json.dumps([{'company':'Другой','url':'https://example.net/page'},{'company':'Недопустимый','url':'javascript:alert(1)'}])}])
+  self.assertEqual([(r['source'],r['name'],r['url']) for r in refs],[('S1','Пример','https://example.org/offer'),('S2','Другой','https://example.net/page')])
+
+ def test_approved_plan_inherits_additional_material_and_retains_version_checks(self):
+  import base64,material_files
+  self.ws.plan_master='local'
+  d,draft=self.approved();id=d['id'];detail=ed.get(self.ws,'decision',id)
+  attached=material_files.add(self.ws,{'kind':'decision','id':id,'version':detail['version'],'name':'Дополнение.txt','content':base64.b64encode(b'Additional approved implementation material').decode()},Conflict,now)
+  refreshed=ap.current(self.ws,draft['id'])
+  self.assertFalse(refreshed['stale']);self.assertEqual(refreshed['detailVersion'],attached['version'])
+  self.assertEqual(refreshed['details']['materials'],attached['materials'])
+  changed=copy.deepcopy(ed.stored(attached));changed['testing']['target']='Изменённая цель проверки'
+  with self.ws.db() as c:c.execute('UPDATE entity_details SET data=?,version=version+1 WHERE kind=? AND entity=?',(json.dumps(changed,ensure_ascii=False),'decision',id))
+  self.assertTrue(ap.records(self.ws)[0]['stale'])
+  with self.assertRaisesRegex(ValueError,'согласование'):self.preview(draft)
+  with self.ws.db() as c:c.execute('UPDATE entity_details SET data=?,version=version+1 WHERE kind=? AND entity=?',(json.dumps(ed.stored(attached),ensure_ascii=False),'decision',id))
+  result=self.preview(draft)
+  committed=ap.commit(self.ws,{'draftId':result['draftId']},Conflict,now)
+  self.assertEqual(ed.get(self.ws,'task',committed['taskId'])['materials'],attached['materials'])
+  self.assertEqual(self.ws.decision(id)['lifecycleStage'],'В плане')
+  self.assertEqual(self.ws.setting('approvalDrafts')[draft['id']]['details'],draft['details'])
+
  def test_verified_write_transfer_and_idempotency(self):
   d,draft=self.approved();p=self.preview(draft);drive=FakeDrive(self.original);self.ws.drive=drive;res=ap.commit(self.ws,{'draftId':p['draftId']},Conflict,now);self.assertTrue(res['verified']);self.assertEqual(drive.uploads,1);self.assertEqual((self.root/PLAN).read_bytes(),drive.raw);self.assertTrue(ap.commit(self.ws,{'draftId':p['draftId']},Conflict,now)['idempotent']);self.assertEqual(drive.uploads,1)
   tasks=[t for y in extract_plan(self.root)['years'] for t in y['tasks']];self.assertTrue(any(t['id']==res['taskId'] for t in tasks));detail=ed.get(self.ws,'task',res['taskId']);self.assertEqual(detail['narrative']['goal'],d['goal']);self.assertEqual(detail['testing']['forecastRange'],d['forecastRange']);self.assertEqual(self.ws.decision(d['id'])['lifecycleStage'],'В плане');self.assertFalse(er.records(self.ws)[0]['stale'])

@@ -15,7 +15,7 @@ account=function(){if(pageRoute!=='account/model')return paModelAccountBefore();
 const paModelMetaBefore=paEntryMeta;
 paEntryMeta=function(f){return f.id==='pa-result-model'?{key:'result-model:gst',kind:'result-model',id:'gst',version:paModel().version}:paModelMetaBefore(f);};
 const paModelCaptureBefore=paCapture;
-paCapture=function(f){if(f.id==='pa-result-model')return {businessType:f.elements.businessType.value,resultDefinition:f.elements.resultDefinition.value,metrics:pa39Working()};const data=paModelCaptureBefore(f);if(f.id==='pa-core-form'){data.core.kpiMetricIds=new FormData(f).getAll('kpiMetricIds');data.core.kpiRefresh=f.dataset.kpiRefresh==='1';}return data;};
+paCapture=function(f){if(f.id==='pa-result-model')return {businessType:f.elements.businessType.value,resultDefinition:f.elements.resultDefinition.value,metrics:pa39Working()};const data=paModelCaptureBefore(f);if(f.id==='pa-core-form'){if(f.querySelector('[name="kpiMetricIds"]'))data.core.kpiMetricIds=new FormData(f).getAll('kpiMetricIds');if(f.dataset.kpiRefresh==='1')data.core.kpiRefresh=true;}return data;};
 const paModelRestoreBefore=paRestoreForm;
 paRestoreForm=function(f,e){if(f.id==='pa-result-model'){f.innerHTML=paModelForm(e.data);f.dataset.metrics=JSON.stringify(e.data.metrics);return;}paModelRestoreBefore(f,e);if(f.id==='pa-core-form'&&e.data.core?.kpiMetricIds){for(const input of f.querySelectorAll('[name="kpiMetricIds"]'))input.checked=e.data.core.kpiMetricIds.includes(input.value);}};
 const paModelAckBefore=paAckVersions;

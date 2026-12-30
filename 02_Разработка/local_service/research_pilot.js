@@ -98,16 +98,19 @@ function researchHome(items, archiveOpen) {
     const archived=history.filter(item=>item.archivedAt);
     const archiveIcon='<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg>';
     researchCrumbs();
-    return researchHead('Исследования','Выберите сценарий или вернитесь к результату.',
-        researchLink('Топ страниц по конверсии','new',{mode:'custom',preset:'conversion'})
-        +researchLink('Своё исследование','new',{mode:'custom'},'btn primary'))
-        + `<nav class="research-cards" aria-label="Сценарии исследований">${Object.entries(researchChoiceCards)
+    const quick=typeof vectorGrowthForm==='function';
+    const guided=project().vectorLive&&typeof growthDirectionsMarkup==='function';
+    return researchHead('Исследования',guided?'Выберите, что хотите улучшить.':'Задайте вопрос о проекте или выберите типовой сценарий.',
+        guided?'':researchLink('Кастомное исследование','new',{mode:'custom'},'btn'))
+        +(quick&&!guided?researchPanel('Что хотите узнать?',vectorGrowthForm()):'')
+        +(guided?growthDirectionsMarkup():`<nav class="research-cards" aria-label="Сценарии исследований">${Object.entries(researchChoiceCards)
             .map(([id,[glyph,value]])=>`<a class="research-choice" href="${esc(researchHref('new',{mode:id}))}">
                 <span class="research-choice-icon">${icon(glyph)}</span><strong>${esc(researchChoices.modes[id])}</strong>
-                ${vectorArrow}<small>${esc(value)}</small></a>`).join('')}</nav>`
-        + researchPanel('История исследований',(active||'<p class="research-note">Выберите сценарий выше, чтобы запустить исследование.</p>')
+                ${vectorArrow}<small>${esc(value)}</small></a>`).join('')}</nav>`)
+        +(quick?vectorGrowthHistory():'')
+        +(active||archived.length ? researchPanel('Предыдущие исследования',(active||'<p class="research-note">В активной истории пока пусто.</p>')
             +(archived.length?`<details class="research-archive" ${archiveOpen?'open':''}><summary class="btn">Архив (${archived.length}) ${archiveIcon}</summary>
-                ${archived.map(researchHistoryRow).join('')}</details>`:''));
+                ${archived.map(researchHistoryRow).join('')}</details>`:'')):'');
 }
 function selectField(name,label,options,selected) {
     return `<label>${esc(label)}<select name="${name}" aria-label="${esc(label)}">${Object.entries(options).map(([id,title])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(title)}</option>`).join('')}</select></label>`;
@@ -359,7 +362,21 @@ function researchNew(source) {
     const parent=saved?.fromResearch || (source?.mode==='discovery' && query.has('fromResearch') ? source.id : '');
     const editing=Boolean(saved || revisions);
     const archived=Boolean(saved?.archivedAt || researchDrafts()[location.hash]?.archivedAt);
-    const mode=editing ? source.mode : parent ? 'object' : Object.hasOwn(researchChoices.modes,proposed)?proposed:'discovery';
+    const guided=project().vectorLive&&typeof growthDirectionsMarkup==='function';
+    if(guided&&!editing&&!parent&&Object.hasOwn(growthDirections,proposed)){
+        const selected=growthDirections[proposed];
+        researchCrumbs({title:selected.title});
+        const description=proposed==='traffic'
+            ?'SEO-исследование выявит точки роста в органическом поиске и предложит решения для увеличения поискового трафика.'
+            :selected.description;
+        return researchBackLink()+researchHead(selected.title,description)+researchPanel('Короткий бриф',growthBriefForm(proposed));
+    }
+    const mode=editing ? source.mode : parent ? 'object' : guided&&proposed==='sales'?'custom':Object.hasOwn(researchChoices.modes,proposed)?proposed:'discovery';
+    if (!editing && !parent && mode!=='custom' && typeof vectorGrowthForm==='function') {
+        const [title]=researchPreset(mode);
+        researchCrumbs({title});
+        return researchBackLink()+researchHead(title,'')+researchPanel('Запрос',vectorGrowthForm(mode));
+    }
     const page=editing ? source.page : Object.hasOwn(researchChoices.pages,query.get('page')) ? query.get('page') : 'contacts';
     const from = project().decisions.find(item=>item.id===(editing?source.fromDecision:query.get('from')) &&
         item.researchDelivery?.checks?.some(check=>Number.isFinite(check.fact)));
@@ -400,7 +417,7 @@ function researchNew(source) {
         ${researchSourceChoices(mode,preset?{brief:{sources:{metrika:{options:['visits','form'],groups:['page'],channels:['search']}}}}:source,editing||preset)}
         ${archived?'<p class="research-note">Бриф в архиве. Восстановите его из истории для запуска.</p>':
         '<div class="research-launch"><button class="btn primary" type="submit" value="create">Начать исследование</button>'+
-        '<button class="btn" type="submit" value="saveDraft" formnovalidate>Сохранить</button></div>'}
+        ''+(project().vectorLive?'':'<button class="btn" type="submit" value="saveDraft" formnovalidate>Сохранить</button>')+'</div>'}
         <p class="research-feedback" role="alert"></p></form>`;
     return researchBackLink()+title+researchPanel('Бриф исследования',form)+(saved||conversion?researchAgentPanel(saved):'');
 }
@@ -811,8 +828,11 @@ render=function() {
         }
         if (pageRoute==='work/task' && query.get('id')) {
             const taskId=query.get('id');
-            const decision=project().decisions.find(item=>item.planTaskIds?.includes(taskId));
-            if(decision) $('#main .page-head')?.insertAdjacentHTML('afterend',`<div class="research-return">${internal('Решение и основания','work/decision?id='+encodeURIComponent(decision.id),'btn')}</div>${decision.researchDelivery ? researchDeliveryCard(decision,taskId) : ''}`);
+            const linked=project().decisions.filter(item=>item.planTaskIds?.includes(taskId)),decision=linked[0];
+            if(decision&&project().vectorLive){
+                if(query.get('tab')==='details')$('#section-task-form')?.insertAdjacentHTML('afterend','<div class="vector-task-origin"><span>Связанные решения</span>'+linked.map(item=>internal(item.title,'work/decision?id='+encodeURIComponent(item.id),'text-link')).join('')+'</div>');
+                if(decision.researchDelivery)$('#main .page-head')?.insertAdjacentHTML('afterend',researchDeliveryCard(decision,taskId));
+            }else if(decision)$('#main .page-head')?.insertAdjacentHTML('afterend',`<div class="research-return">${internal('Решение и основания','work/decision?id='+encodeURIComponent(decision.id),'btn')}</div>${decision.researchDelivery ? researchDeliveryCard(decision,taskId) : ''}`);
         }
         return;
     }
@@ -823,19 +843,25 @@ render=function() {
         navLink?.setAttribute('aria-current','location');
     }
     const main=$('#main');
+    if(['research/flow','research/option'].includes(pageRoute) && typeof vectorGrowthPanel==='function'){
+        researchCrumbs({title:pageRoute==='research/option'?'Вариант развития':'Результат исследования'});
+        main.innerHTML='<div class="research-shell">'+vectorGrowthPanel()+'</div>';
+        return;
+    }
     const archiveOpen=Boolean(main.querySelector('.research-archive[open]'));
     main.innerHTML='<div class="panel" role="status">Открываем исследование…</div>';
     const id=query.get('id');
     const loadChoices=researchChoices?Promise.resolve({choices:researchChoices}):localAPI('research');
     const source = query.get('draft') || query.get('revise') || query.get('fromResearch');
-    const load = pageRoute==='research/new'
+    const chooseDirection=pageRoute==='research/new'&&!source&&!query.get('mode')&&project().vectorLive;
+    const load = pageRoute==='research/new'&&!chooseDirection
         ? (source?localAPI('research?id='+encodeURIComponent(source)):loadChoices)
         : localAPI('research'+(pageRoute==='research/home'||!id?'':'?id='+encodeURIComponent(id)));
     Promise.all([loadChoices,load]).then(([catalog,data])=>{
         if (version!==researchRequest) return;
         researchChoices=catalog.choices;
         let markup;
-        if (pageRoute==='research/new') markup=researchNew(data.item);
+        if (pageRoute==='research/new'&&!chooseDirection) markup=researchNew(data.item);
         else if (!data.item) markup=researchHome(data.items,archiveOpen);
         else if (data.item.status==='not_started') {
             goto(researchHref('new',{draft:data.item.id}).slice(1));
@@ -923,6 +949,11 @@ document.addEventListener('submit',event=>{
         const buttons=[...form.querySelectorAll('button[type="submit"]')];
         if (!buttons.length || buttons.some(button=>button.disabled)) return;
         const action=event.submitter?.value==='saveDraft'?'saveDraft':'create';
+        if (action==='create' && project().vectorLive && typeof vectorGrowthStart==='function') {
+            const brief=researchBriefFields(new FormData(form),action);
+            vectorGrowthStart(form,brief.mode,brief.task,brief.brief.sources,brief.title,brief.brief.period);
+            return;
+        }
         researchApply(researchBriefFields(new FormData(form),action),item=>{
             try { researchUpdateDraft(form.dataset.draftRoute,null); } catch {}
             if (action==='saveDraft') {
@@ -1107,7 +1138,7 @@ paNext=function(decision) {
         +'<div class="research-actions"><button class="btn primary" data-pa-advance="Согласовано">Зафиксировать согласование</button>'
         +'<button class="btn" data-pa-advance="На проработке">Вернуть на доработку</button></div>';
     let panel=researchPreviousNext(decision);
-    if(stage==='На проработке') panel += '<div class="research-return"><button class="btn" type="button" data-research-prepare>Заполнить параметры согласования</button></div>';
+    if(stage==='На проработке' && !decision.growthOrigin) panel += '<div class="research-return"><button class="btn" type="button" data-research-prepare>Заполнить параметры согласования</button></div>';
     if(stage==='Готово к согласованию') panel += '<p class="research-note">Менеджер проверил готовность. Следом фиксируется ответ клиента.</p>';
     if(stage==='Согласовано') panel += '<p class="research-note">До подтверждения записи мероприятие остаётся черновиком.</p>';
     if(stage==='В плане') panel += (decision.planTaskIds||[]).map(id=>internal('Открыть мероприятие','work/task?id='+encodeURIComponent(id),'btn')).join('');
