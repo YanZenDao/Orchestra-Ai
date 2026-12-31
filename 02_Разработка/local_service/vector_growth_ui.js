@@ -297,6 +297,9 @@ function vectorGrowthFeed() {
 }
 
 function vectorGrowthPanel() {
+    if(!query.get('id')){
+        return heading('Результат исследования','Выберите исследование в истории.',vectorLink('К исследованиям','#research/home','btn primary'));
+    }
     const option=pageRoute==='research/option'?(query.get('option')??'invalid'):'';
     return '<div data-growth-result="'+esc(query.get('id')||'')+'" data-growth-option="'+esc(option)+'" aria-live="polite"><p>Загружаем результат…</p></div>';
 }

@@ -26,7 +26,19 @@ const localAPI=async(path,body)=>{
 const localHeading=(title,text,actions='')=>'<div class="page-head"><div><p class="eyebrow">Оркестр AI</p><h1>'+esc(title)+'</h1><p class="description">'+esc(text)+'</p></div><div class="head-actions">'+actions+'</div></div>';
 const localField=(name,label,value='',kind='textarea')=>'<label>'+esc(label)+(kind==='textarea'?'<textarea name="'+name+'" aria-label="'+esc(label)+'" rows="3">'+esc(value)+'</textarea>':'<input name="'+name+'" value="'+esc(value)+'">')+'</label>';
 const localSections={account:'Аккаунтинг',work:'Управление развитием',competitors:'Конкуренты',analytics:'Аналитика',results:'Результаты',reports:'Отчётность',commercial:'Документы и финансы',materials:'Материалы клиента'};
-async function reloadLive(rerender=true){LIVE=await localAPI('bootstrap');Object.assign(BASE,LIVE.project);extra=[];personal=LIVE.personal||{};current='gst';window.OSR_BOOTSTRAP_PENDING=false;if(rerender)render();return LIVE}
+async function reloadLive(rerender=true){LIVE=await localAPI('bootstrap');
+ const competitors=LIVE.project.research?.competitors;
+ if(competitors){
+    for(const key of ['sources','structure','seo']){
+        const table=competitors[key];
+        if(!table||Array.isArray(table))competitors[key]={headers:[],rows:table||[]};
+        else {
+            table.headers??=[];
+            table.rows??=[];
+        }
+    }
+ }
+ Object.assign(BASE,LIVE.project);extra=[];personal=LIVE.personal||{};current='gst';window.OSR_BOOTSTRAP_PENDING=false;if(rerender)render();return LIVE}
 const oldSave=save;
 save=function(k,v){if(k!==PREF)return oldSave(k,v);localAPI('personal',{data:v}).catch(e=>toast('Не сохранено в базе: '+e.message))};
 const oldRender=render,oldDecisionRows=decisionRows,oldPlanRows=planRows;
@@ -107,4 +119,14 @@ function filterLocalFiles(){const q=$('#local-file-filter').value.toLocaleLowerC
 async function monitorJob(id){clearTimeout(refreshTimer);try{const jobs=await localAPI('jobs'),job=jobs.find(j=>j.id===id);if(job?.state==='running'){refreshTimer=setTimeout(()=>monitorJob(id),1600);return}await reloadLive();const result=JSON.parse(job?.result||'{}');toast(job?.state==='done'?'Обновление завершено. Результаты — в очереди операций.':job?.state==='partial'?'Обновление частичное: проверьте подключение Drive и журнал операций.':result.error||'Операция прервана')}catch(e){toast(e.message)}}
 // Intercept the old JSON import button before its pre-existing listener.
 $('#import').onclick=null;
-reloadLive().then(()=>{parseRoute();render()}).catch(e=>{openLocalDialog('Сервис недоступен','<p>'+esc(e.message)+'</p><p>Перезапустите локальный сервис. Изменения в исходные файлы не отправлены.</p>')});
+// Регистрируем все маршруты и компоненты до первого показа страницы.
+document.addEventListener('DOMContentLoaded',async()=>{
+    try {
+        await reloadLive(false);
+    } catch (error) {
+        openLocalDialog('Сервис недоступен','<p>'+esc(error.message)+'</p><p>Перезапустите локальный сервис. Изменения в исходные файлы не отправлены.</p>');
+        return;
+    }
+    parseRoute();
+    render();
+},{once:true});

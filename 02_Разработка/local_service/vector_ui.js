@@ -780,7 +780,7 @@ function vectorKitButtons() {
 }
 
 function vectorKitCards() {
-    const page={url:'https://vector.example/',title:'Главная',actual:{title:'Каталог оборудования',description:'Оборудование для предприятий.'},
+    const page={url:'https://vector.example/catalog',title:'Каталог',actual:{title:'Каталог оборудования',description:'Оборудование для предприятий.'},
         sourceSnippet:{title:'Каталог промышленного оборудования',description:'Оборудование для предприятий.'},queries:[]};
     return '<p>При наведении на интерактивную карточку проявляется красная обводка. Карточка остаётся на месте, стрелка у названия сдвигается вправо. Для информационных блоков используется спокойная граница.</p>'
         +'<h3>Разделы проекта</h3><div class="vector-route-grid">'

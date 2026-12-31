@@ -255,7 +255,8 @@ function seoPageContext() {
     return {from:query.get('from'),q:query.get('q'),status:query.get('status'),region:query.get('region'),scope:query.get('scope')};
 }
 function seoPageHref(url,tab='',mode='') {
-    return seoHref('page',{...seoPageContext(),url,tab,mode,region:seoCache.data.region});
+    const context=seoPageContext();
+    return seoHref('page',{...context,url,tab,mode,region:seoCache.data?.region??context.region});
 }
 function seoPageName(p) {
     const title=seoActionLink(p.title,seoPageHref(p.url));
@@ -1564,6 +1565,10 @@ function seoDecision(data) {
 }
 
 function vectorSeoWorkspace(view) {
+    if(view==='page'&&!query.get('url')){
+        return vectorCrumbMarkup([['SEO','#seo/overview']],'Страница сайта')
+            +heading('Страница сайта','Выберите страницу в SEO-карте.',vectorLink('Открыть SEO-карту','#seo/map','btn primary'));
+    }
     const labels = Object.fromEntries(seoRoutes.map(([id,label,description])=>[id,[label,description]]));
     if(view==='development')labels.development=query.get('mode')==='publication'
         ?['Создание публикаций','Подготовить материал по теме проекта.']
